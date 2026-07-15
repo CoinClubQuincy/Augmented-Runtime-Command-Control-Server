@@ -22,6 +22,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
@@ -129,8 +130,14 @@ class AcquisitionManager:
             raise ValueError("source max_object_bytes is outside its category budget")
         normalized = {**payload, "allowed_hosts": sorted({str(x).lower() for x in hosts}),
                       "max_object_bytes": max_object, "restricted": bool(payload.get("restricted", False))}
-        for key in ("manifest_url",):
+        for key in ("manifest_url", "feed_url"):
             if normalized.get(key): validate_url(normalized[key], normalized["allowed_hosts"], resolve=False)
+        if normalized.get("feed_url"):
+            normalized["feed_format"] = normalized.get("feed_format", "rss")
+            if normalized["feed_format"] not in {"rss", "atom", "rfc-editor-rss"}:
+                raise ValueError("feed_format must be rss, atom, or rfc-editor-rss")
+            normalized["max_items_per_poll"] = max(1, min(500, int(normalized.get("max_items_per_poll", 100))))
+            normalized["max_feed_bytes"] = max(1024, min(5_000_000, int(normalized.get("max_feed_bytes", 1_000_000))))
         def apply(db: Any, rev: int) -> Any:
             at = utcnow(); old = db.execute("SELECT created_at FROM acquisition_sources WHERE id=?", (source_id,)).fetchone()
             db.execute("INSERT OR REPLACE INTO acquisition_sources VALUES(?,?,?,?,?,?,?)",
@@ -188,10 +195,116 @@ class AcquisitionManager:
                           if line.split()[1] == str(self.quarantine)), None)
         except OSError: pass
         mount_options = mount.split()[3].split(",") if mount else []
-        return {"counts": counts, "recent": recent, "sources": self.sources()["count"],
+        discoveries = {r["state"]: r["n"] for r in self.store.db.execute(
+            "SELECT state,COUNT(*) n FROM acquisition_discoveries GROUP BY state")}
+        return {"counts": counts, "discoveries": discoveries, "recent": recent, "sources": self.sources()["count"],
                 "vault": str(self.vault), "automatic_allowed": self.store.storage_status()["automatic_acquisition_allowed"],
                 "quarantine_mount": {"separate": bool(mount), "noexec": "noexec" in mount_options,
                                      "nosuid": "nosuid" in mount_options, "nodev": "nodev" in mount_options}}
+
+    def _fetch_feed(self, source: dict[str, Any]) -> tuple[bytes, dict[str, Any]]:
+        policy = source["payload"]; url = str(policy["feed_url"])
+        network = validate_url(url, policy["allowed_hosts"])
+        opener = urllib.request.build_opener(_Redirects(policy["allowed_hosts"]),
+                                             urllib.request.HTTPSHandler(context=ssl.create_default_context()))
+        request = urllib.request.Request(url, headers={"User-Agent": "ARC-Library/0.6 Smith-reviewed feed poller"})
+        limit = int(policy["max_feed_bytes"])
+        with opener.open(request, timeout=60) as response:
+            final_url = response.geturl(); validate_url(final_url, policy["allowed_hosts"])
+            length = response.headers.get("Content-Length")
+            if length and int(length) > limit: raise ValueError("feed Content-Length exceeds source policy")
+            raw = response.read(limit + 1)
+            if len(raw) > limit: raise ValueError("feed exceeds source policy")
+        return raw, {"url": final_url, "network": network, "bytes": len(raw),
+                     "digest": "sha256:" + hashlib.sha256(raw).hexdigest()}
+
+    @staticmethod
+    def _feed_items(raw: bytes, policy: dict[str, Any]) -> list[dict[str, str]]:
+        upper = raw[:4096].upper()
+        if b"<!DOCTYPE" in upper or b"<!ENTITY" in upper:
+            raise PermissionError("feed contains prohibited XML declarations")
+        root = ET.fromstring(raw)
+        rows = []
+        if policy["feed_format"] in {"rss", "rfc-editor-rss"}:
+            nodes = root.findall("./channel/item")
+            for node in nodes:
+                rows.append({"title": (node.findtext("title") or "")[:500],
+                             "url": (node.findtext("link") or "").strip(),
+                             "key": (node.findtext("guid") or node.findtext("link") or "").strip(),
+                             "published": (node.findtext("pubDate") or "")[:100]})
+        else:
+            ns = {"a": "http://www.w3.org/2005/Atom"}
+            for node in root.findall("a:entry", ns):
+                link = node.find("a:link", ns); url = link.get("href", "") if link is not None else ""
+                rows.append({"title": (node.findtext("a:title", "", ns) or "")[:500], "url": url.strip(),
+                             "key": (node.findtext("a:id", "", ns) or url).strip(),
+                             "published": (node.findtext("a:updated", "", ns) or "")[:100]})
+        return rows[:int(policy["max_items_per_poll"])]
+
+    def poll(self, source_id: str, context: MutationContext) -> dict[str, Any]:
+        source = self._source(source_id); policy = source["payload"]
+        if not source["enabled"]: raise PermissionError("acquisition source is disabled")
+        if not policy.get("feed_url"): raise ValueError("source has no continuous feed")
+        raw, feed_receipt = self._fetch_feed(source)
+        items = self._feed_items(raw, policy)
+        from .integrity import classify_injected_content
+        reviewed = []
+        for item in items:
+            url = item["url"]
+            if policy["feed_format"] == "rfc-editor-rss":
+                match = re.fullmatch(r"https://www\.rfc-editor\.org/info/rfc([0-9]+)/?", url)
+                if not match:
+                    reviewed.append({**item, "state": "held", "risk": {"hostile": True, "severity": "high",
+                                            "signals": [{"kind": "unexpected-rfc-feed-link", "severity": "high"}]}}); continue
+                url = f"https://www.rfc-editor.org/rfc/rfc{match.group(1)}.txt"
+            try:
+                validate_url(url, policy["allowed_hosts"], resolve=False)
+                risk = classify_injected_content((item["title"] + "\n" + url).encode(), Path(url).name, "text/plain")
+                state = "held" if risk["hostile"] or risk["active_content"] else "queue"
+            except Exception as exc:
+                risk = {"hostile": True, "severity": "critical", "signals": [
+                    {"kind": "feed-policy-violation", "severity": "critical", "error_type": type(exc).__name__}]}
+                state = "held"
+            reviewed.append({**item, "url": url, "state": state, "risk": risk})
+        def apply(db: Any, rev: int) -> Any:
+            at = utcnow(); queued = held = duplicate = 0
+            for item in reviewed:
+                key = item["key"] or item["url"]
+                discovery_id = "DISC-" + digest({"source": source_id, "key": key})[:32]
+                if db.execute("SELECT 1 FROM acquisition_discoveries WHERE id=?", (discovery_id,)).fetchone():
+                    duplicate += 1; continue
+                prior_job = db.execute("SELECT id FROM acquisition_jobs WHERE source_id=? AND url=?", (source_id, item["url"])).fetchone()
+                state = "duplicate" if prior_job else item["state"]
+                db.execute("INSERT INTO acquisition_discoveries VALUES(?,?,?,?,?,?,?,?,?)",
+                    (discovery_id, source_id, key, item["url"], state, canonical(item["risk"]),
+                     canonical({"title": item["title"], "published": item["published"], "feed": feed_receipt}), at, rev))
+                if state == "queue":
+                    job_id = "ACQ-" + digest({"source": source_id, "url": item["url"]})[:32]
+                    db.execute("""INSERT INTO acquisition_jobs(id,source_id,url,expected_digest,category,max_bytes,
+                      media_type,license,state,attempts,not_before,created_at,updated_at,revision)
+                      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                      (job_id, source_id, item["url"], None, policy["category"], policy["max_object_bytes"],
+                       "text/plain", policy["license"], "queued", 0, None, at, at, rev)); queued += 1
+                elif state == "held": held += 1
+                else: duplicate += 1
+            assertion_id = "ASR-feed-" + uuid.uuid4().hex
+            document = {"subject_id": source_id, "predicate": "feed_observation",
+                        "value": {"digest": feed_receipt["digest"], "items": len(items)},
+                        "source_id": source_id, "source_type": policy["source_type"],
+                        "acquisition_method": "bounded HTTPS feed poll", "evidence": [feed_receipt],
+                        "valid_from": at, "valid_to": None}
+            db.execute("INSERT INTO assertions VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+              (assertion_id, source_id, "feed_observation", canonical(document["value"]), "claim", source_id,
+               policy["source_type"], document["acquisition_method"], feed_receipt["digest"], context.actor,
+               policy.get("authority"), at, None, at, canonical([feed_receipt]), "sha256:" + digest(document),
+               .7, "live", policy.get("jurisdiction"), canonical({"license": policy["license"]}), None,
+               "poll continuously", "unknown", None, None, SCHEMA, self.store._signature(document), rev))
+            db.execute("UPDATE acquisition_sources SET last_polled_at=?,updated_at=?,revision=? WHERE id=?",
+                       (at, at, rev, source_id))
+            return {"source_id": source_id, "feed": feed_receipt, "observed": len(items),
+                    "queued": queued, "held": held, "duplicate": duplicate, "assertion_id": assertion_id,
+                    "smith_reviewed": len(reviewed)}
+        return self.store.mutate("acquisition.poll", context, apply)
 
     def _claim(self, context: MutationContext) -> dict[str, Any]:
         def apply(db: Any, rev: int) -> Any:
@@ -212,7 +325,7 @@ class AcquisitionManager:
         opener = urllib.request.build_opener(_Redirects(policy["allowed_hosts"]),
                                              urllib.request.HTTPSHandler(context=ssl.create_default_context()))
         request = urllib.request.Request(job["url"], headers={"User-Agent": "ARC-Library/0.5 (+governed acquisition)"})
-        total = 0; sha = hashlib.sha256(); head = b""; final_url = job["url"]; media = job.get("media_type")
+        total = 0; sha = hashlib.sha256(); inspection = b""; final_url = job["url"]; media = job.get("media_type")
         try:
             with opener.open(request, timeout=60) as response:
                 final_url = response.geturl(); validate_url(final_url, policy["allowed_hosts"])
@@ -226,7 +339,7 @@ class AcquisitionManager:
                         if not chunk: break
                         total += len(chunk)
                         if total > int(job["max_bytes"]): raise ValueError("download exceeds job limit")
-                        if len(head) < 512: head += chunk[:512-len(head)]
+                        if len(inspection) < 1_048_576: inspection += chunk[:1_048_576-len(inspection)]
                         sha.update(chunk); handle.write(chunk)
                     handle.flush(); os.fsync(handle.fileno())
             value = sha.hexdigest(); expected = job.get("expected_digest")
@@ -238,8 +351,15 @@ class AcquisitionManager:
                              "output_digest": "sha256:" + hashlib.sha256((scan.stdout + scan.stderr).encode()).hexdigest()}
             if scan.returncode == 1: raise PermissionError("malware scanner reported an infected object")
             if scan.returncode != 0: raise RuntimeError(f"malware scanner failed with exit {scan.returncode}")
-            executable = _is_executable(Path(urllib.parse.urlsplit(final_url).path), media, head)
-            if executable:
+            name = Path(urllib.parse.urlsplit(final_url).path).name
+            executable = _is_executable(Path(name), media, inspection[:512])
+            from .integrity import classify_injected_content
+            smith = classify_injected_content(inspection, name, media or "")
+            active = executable or smith["active_content"]
+            if smith["hostile"]:
+                target = self.quarantine / ("sha256-" + value)
+                disposition = "smith_quarantined"
+            elif active:
                 target = self.quarantine / ("sha256-" + value)
                 disposition = "audit_staged"
             else:
@@ -250,8 +370,8 @@ class AcquisitionManager:
             else: os.replace(part, target)
             return {"ok": True, "digest": "sha256:" + value, "bytes": total,
                     "path": str(target), "media_type": media or mimetypes.guess_type(final_url)[0],
-                    "executable": executable, "disposition": disposition, "network": network,
-                    "final_url": final_url, "scan": scan_evidence}
+                    "executable": active, "disposition": disposition, "network": network,
+                    "final_url": final_url, "scan": scan_evidence, "smith": smith}
         except Exception:
             # Deliberately retain a bounded partial or suspect object in quarantine for evidence.
             if part.exists():
@@ -269,12 +389,14 @@ class AcquisitionManager:
             payload = {"content_digest": outcome["digest"], "bytes": outcome["bytes"],
                        "storage_category": job["category"], "media_type": outcome.get("media_type"),
                        "vault_path": outcome["path"], "disposition": outcome["disposition"],
-                       "source_job": job["id"], "license_assertion": job["license"]}
+                       "source_job": job["id"], "source_url": job["url"],
+                       "license_assertion": job["license"], "smith_preflight": outcome.get("smith", {})}
             old = db.execute("SELECT id FROM entities WHERE id=?", (artifact_id,)).fetchone()
             if not old:
                 db.execute("INSERT INTO entities VALUES(?,?,?,?,?,?,?,?)",
                            (artifact_id, "artifact", SCHEMA, canonical(payload),
-                            "quarantined" if outcome["executable"] else "active", rev, now, now))
+                            "quarantined" if outcome["disposition"] in {"audit_staged", "smith_quarantined"} else "active",
+                            rev, now, now))
             source = self._source(job["source_id"])["payload"]
             assertion_id = "ASR-acq-" + uuid.uuid4().hex
             document = {"subject_id": artifact_id, "predicate": "retrieved_content",
@@ -290,23 +412,28 @@ class AcquisitionManager:
                .8, "release", source.get("jurisdiction"), canonical({"license": job["license"]}), None,
                "refresh before consequential use", "unknown", None, None, SCHEMA, sig, rev))
             security_id = None
-            if outcome["executable"]:
+            if outcome["executable"] or outcome["disposition"] == "smith_quarantined":
                 security_id = "SEC-" + value
                 if not db.execute("SELECT 1 FROM security_subjects WHERE id=?", (security_id,)).fetchone():
+                    hostile = outcome["disposition"] == "smith_quarantined"
                     db.execute("INSERT INTO security_subjects VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                       (security_id, outcome["digest"], None, None, "sha256:" + digest([]), None, None, None,
-                       None, "minimal", "awaiting_audit", 1, "[]", canonical([outcome["scan"]]), now, rev))
+                       None, "minimal", "suspected" if hostile else "awaiting_audit", 1,
+                       canonical(outcome.get("smith", {}).get("signals", [])),
+                       canonical([outcome["scan"], outcome.get("smith", {})]), now, rev))
                     db.execute("INSERT INTO audit_queue VALUES(?,?,?,?,?,?)",
-                               (security_id, "new executable acquisition", 60, "queued", now, rev))
+                               (security_id, "Smith hostile injection finding" if hostile else "new active acquisition",
+                                100 if hostile else 60, "blocked" if hostile else "queued", now, rev))
             receipt_id = "ACQR-" + uuid.uuid4().hex
             receipt = {"job_id": job["id"], "artifact_id": artifact_id, "assertion_id": assertion_id,
                        "security_id": security_id, **outcome}
+            final_state = "quarantined" if outcome["disposition"] == "smith_quarantined" else "complete"
             db.execute("INSERT INTO acquisition_receipts VALUES(?,?,?,?,?,?)",
-                       (receipt_id, job["id"], "complete", canonical(receipt), now, rev))
-            db.execute("""UPDATE acquisition_jobs SET state='complete',artifact_id=?,content_digest=?,bytes=?,
+                       (receipt_id, job["id"], final_state, canonical(receipt), now, rev))
+            db.execute("""UPDATE acquisition_jobs SET state=?,artifact_id=?,content_digest=?,bytes=?,
               disposition=?,error=NULL,updated_at=?,revision=? WHERE id=?""",
-              (artifact_id, outcome["digest"], outcome["bytes"], outcome["disposition"], now, rev, job["id"]))
-            return {"receipt_id": receipt_id, **receipt}
+              (final_state, artifact_id, outcome["digest"], outcome["bytes"], outcome["disposition"], now, rev, job["id"]))
+            return {"receipt_id": receipt_id, "state": final_state, **receipt}
         return self.store.mutate("acquisition.finalize", context, apply)
 
     def _fail(self, job: dict[str, Any], error: Exception, root: MutationContext) -> dict[str, Any]:

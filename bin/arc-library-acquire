@@ -17,7 +17,21 @@ def main() -> int:
     arc = os.environ.get("ARC_SPINE", str(Path(__file__).with_name("arc")))
     batch = max(1, min(20, int(os.environ.get("ARC_ACQUISITION_BATCH", "4"))))
     session = os.environ.get("ARC_ACQUISITION_SESSION_FILE")
-    completed = []
+    completed = []; polls = []
+    with LibraryStore() as store:
+        feed_sources = [row["id"] for row in store.db.execute(
+            "SELECT id FROM acquisition_sources WHERE enabled=1 AND json_extract(payload_json,'$.feed_url') IS NOT NULL")]
+    for source_id in feed_sources:
+        with LibraryStore() as store: revision = store.revision
+        argv = [arc, "--json", "--verbose"]
+        if session: argv.extend(["--session-file", session])
+        argv.extend(["library", "acquisition", "poll", source_id, "--idempotency",
+                     f"acquisition-poll:{source_id}:{time.time_ns()}", "--expected-revision", str(revision),
+                     "--lock-scope", "library:source:" + source_id])
+        run = subprocess.run(argv, text=True, capture_output=True)
+        if run.returncode:
+            sys.stderr.write(run.stderr or run.stdout); return run.returncode
+        doc = json.loads(run.stdout); polls.append(doc.get("data", {}).get("data", doc.get("data", {})))
     for index in range(batch):
         with LibraryStore() as store:
             revision = store.revision
@@ -36,8 +50,14 @@ def main() -> int:
         completed.append(data)
         if data.get("state") == "idle" or data.get("claimed") is False:
             break
-    print(json.dumps({"schema": "arc.acquisition-cycle/v1", "processed": completed,
-                      "count": len(completed)}, sort_keys=True))
+    smith_path = os.environ.get("ARC_INTEGRITY", "/home/q/home-cloud/arc/bin/arc-integrity")
+    smith = subprocess.run([smith_path, "scan"], text=True, capture_output=True)
+    if smith.returncode:
+        sys.stderr.write(smith.stderr or smith.stdout)
+        return smith.returncode
+    smith_report = json.loads(smith.stdout)
+    print(json.dumps({"schema": "arc.acquisition-cycle/v2", "polls": polls, "processed": completed,
+                      "count": len(completed), "smith": smith_report}, sort_keys=True))
     return 0
 
 

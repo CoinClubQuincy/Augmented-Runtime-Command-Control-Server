@@ -4,6 +4,7 @@ import datetime as _dt
 import hashlib
 import json
 import os
+import socket
 import time
 from pathlib import Path
 from typing import Any
@@ -101,11 +102,19 @@ def load_roster() -> dict[str, Any]:
 def _confront(actor: dict[str, Any], cmd: Command, reason: str) -> None:
     """An ungoverned or unseated actor tried to DO something. Record it and route it to the
     ARC alert stream so Junior + the pilot see it immediately (alerts go to ARC, not humans)."""
+    ssh = os.environ.get("SSH_CONNECTION", "").split()
+    def executable(pid: int) -> str | None:
+        try: return os.readlink(f"/proc/{pid}/exe")
+        except OSError: return None
     rec = {
         "ts": _dt.datetime.now(_dt.timezone.utc).isoformat(),
         "event": "confrontation", "severity": "P1",
         "actor": actor.get("id"), "role": actor.get("role"), "seats": actor.get("seats"),
         "session": actor.get("session"), "command": cmd.id, "effect": cmd.effect, "reason": reason,
+        "process_id": os.getpid(), "parent_process_id": os.getppid(),
+        "process_executable": executable(os.getpid()), "parent_executable": executable(os.getppid()),
+        "host": socket.gethostname(), "transport": "ssh" if ssh else "local",
+        "source_ip": ssh[0] if ssh else "loopback/local",
     }
     line = json.dumps(rec, separators=(",", ":")) + "\n"
     targets = (os.environ.get("ARC_CONFRONT_LOG", "/srv/home-cloud/arc/confrontations.jsonl"),

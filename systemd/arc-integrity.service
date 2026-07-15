@@ -1,0 +1,25 @@
+[Unit]
+Description=Smith — ARC independent integrity, hallucination, malware, spam, and targeting inspector
+After=local-fs.target
+ConditionPathExists=/srv/home-cloud/arc/library/library.sqlite3
+
+[Service]
+Type=oneshot
+ExecStart=/home/q/home-cloud/arc/bin/arc-integrity scan
+Environment=ARC_SOURCE=/home/q/home-cloud/arc/spine-v3
+Environment=ARC_STATE=/srv/home-cloud/arc
+Environment=ARC_LIBRARY_STATE=/srv/home-cloud/arc/library/library.sqlite3
+NoNewPrivileges=true
+PrivateNetwork=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadOnlyPaths=/mnt/hdd/arc-library
+ReadWritePaths=/srv/home-cloud/arc/captain
+NoExecPaths=/mnt/hdd/arc-library
+RestrictAddressFamilies=AF_UNIX
+LockPersonality=true
+UMask=0077
+
+[Install]
+WantedBy=default.target

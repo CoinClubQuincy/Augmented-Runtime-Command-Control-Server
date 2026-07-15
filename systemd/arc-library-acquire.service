@@ -12,6 +12,7 @@ Environment=ARC_SOURCE=/home/q/home-cloud/arc/spine-v3
 Environment=ARC_LIBRARY_STATE=/srv/home-cloud/arc/library/library.sqlite3
 Environment=ARC_LIBRARY_VAULT=/mnt/hdd/arc-library
 Environment=ARC_ACQUISITION_BATCH=4
+Environment=ARC_INTEGRITY=/home/q/home-cloud/arc/bin/arc-integrity
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict

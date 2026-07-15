@@ -226,12 +226,18 @@ class LibraryStore:
         CREATE TABLE IF NOT EXISTS acquisition_receipts(
           id TEXT PRIMARY KEY,job_id TEXT NOT NULL,state TEXT NOT NULL,receipt_json TEXT NOT NULL,
           created_at TEXT NOT NULL,revision INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS acquisition_discoveries(
+          id TEXT PRIMARY KEY,source_id TEXT NOT NULL,item_key TEXT NOT NULL,url TEXT,
+          state TEXT NOT NULL,risk_json TEXT NOT NULL,metadata_json TEXT NOT NULL,
+          discovered_at TEXT NOT NULL,revision INTEGER NOT NULL,UNIQUE(source_id,item_key));
         CREATE TRIGGER IF NOT EXISTS events_no_update BEFORE UPDATE ON events BEGIN SELECT RAISE(ABORT,'events are immutable'); END;
         CREATE TRIGGER IF NOT EXISTS events_no_delete BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT,'events are immutable'); END;
         CREATE TRIGGER IF NOT EXISTS assertions_no_update BEFORE UPDATE ON assertions BEGIN SELECT RAISE(ABORT,'assertions are immutable'); END;
         CREATE TRIGGER IF NOT EXISTS assertions_no_delete BEFORE DELETE ON assertions BEGIN SELECT RAISE(ABORT,'assertions are immutable'); END;
         CREATE TRIGGER IF NOT EXISTS acquisition_receipts_no_update BEFORE UPDATE ON acquisition_receipts BEGIN SELECT RAISE(ABORT,'acquisition receipts are immutable'); END;
         CREATE TRIGGER IF NOT EXISTS acquisition_receipts_no_delete BEFORE DELETE ON acquisition_receipts BEGIN SELECT RAISE(ABORT,'acquisition receipts are immutable'); END;
+        CREATE TRIGGER IF NOT EXISTS acquisition_discoveries_no_update BEFORE UPDATE ON acquisition_discoveries BEGIN SELECT RAISE(ABORT,'acquisition discoveries are immutable'); END;
+        CREATE TRIGGER IF NOT EXISTS acquisition_discoveries_no_delete BEFORE DELETE ON acquisition_discoveries BEGIN SELECT RAISE(ABORT,'acquisition discoveries are immutable'); END;
         """)
         self.db.commit()
 
@@ -919,6 +925,9 @@ def library_builtin(operation: str, args: list[str], actor: str,
         if operation == "acquisition.enqueue":
             if len(values) != 3: raise ValueError("usage: library acquisition enqueue ACQ-ID SRC-ID '<JSON>'")
             return acquisition.enqueue(values[0], values[1], json.loads(values[2]), context)
+        if operation == "acquisition.poll":
+            if len(values) != 1: raise ValueError("usage: library acquisition poll SRC-ID")
+            return acquisition.poll(values[0], context)
         if operation == "acquisition.run":
             return acquisition.run_one(context)
         if operation == "entity.put" or operation.startswith("entity.put."):

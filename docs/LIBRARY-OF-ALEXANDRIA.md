@@ -126,3 +126,24 @@ arc library acquisition status
 `arc-library-acquire.timer` drains up to four objects every ten minutes. The service starts
 no content-serving daemon and never promotes executable content. Its systemd unit is usable
 as a user unit while the public v2 dispatcher remains unchanged.
+
+### Smith security coordination
+
+Smith is ARC's pre-existing independent Integrity Engine. It is the primary security agent
+and reporter for injected data. Deterministic preflight runs before vault placement and checks
+active content, deceptive extensions, Unicode direction controls, prompt/tool injection,
+credential targeting, authority spoofing, attempts to disable Smith, and data exfiltration.
+High or critical signals terminate eligibility and retain the exact object in quarantine;
+benign and informational content receives a receipt but remains an untrusted assertion.
+
+An independent five-minute `arc-integrity.timer` also reconciles the assertion graph, CAS
+digests, acquisition receipts, security subjects, session/confrontation evidence, and forensic
+telemetry. Smith files evidence and coordinates through Captain. Captain assigns bounded
+workers for quarantine, revocation, or exact process/session termination, and Smith verifies
+the postcondition. Smith cannot promote, self-close, erase evidence, attack a person, or hack
+back. Suspected hostile identity remains an evidence-backed suspicion until corroborated.
+
+Allowlisted RSS/Atom sources may be polled continuously. Every feed is byte-bounded, rejects
+DTD/entity declarations, becomes an immutable assertion, and sends each discovery through
+Smith before queueing. The RFC Editor adapter converts its official recent-publication feed
+to exact plain-text RFC objects without following arbitrary feed links.

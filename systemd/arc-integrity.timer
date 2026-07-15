@@ -1,0 +1,12 @@
+[Unit]
+Description=Continuously run Smith independently of acquisition
+
+[Timer]
+OnBootSec=90s
+OnUnitActiveSec=5m
+RandomizedDelaySec=45s
+Persistent=true
+Unit=arc-integrity.service
+
+[Install]
+WantedBy=timers.target
