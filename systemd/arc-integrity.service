@@ -5,7 +5,10 @@ ConditionPathExists=/srv/home-cloud/arc/library/library.sqlite3
 
 [Service]
 Type=oneshot
+User=q
+Group=q
 ExecStart=/home/q/home-cloud/arc/bin/arc-integrity scan
+Environment=HOME=/home/q
 Environment=ARC_SOURCE=/home/q/home-cloud/arc/spine-v3
 Environment=ARC_STATE=/srv/home-cloud/arc
 Environment=ARC_LIBRARY_STATE=/srv/home-cloud/arc/library/library.sqlite3

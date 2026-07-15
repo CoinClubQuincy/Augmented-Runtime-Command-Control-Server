@@ -6,9 +6,17 @@ ConditionPathIsDirectory=/mnt/hdd/arc-library/quarantine
 
 [Service]
 Type=oneshot
+User=q
+Group=q
+TimeoutStartSec=15min
+MemoryMax=2G
+TasksMax=64
+CPUQuota=200%
 ExecStart=/home/q/home-cloud/arc/bin/arc-library-acquire-v3
+Environment=HOME=/home/q
 Environment=ARC_SPINE=/home/q/home-cloud/arc/bin/arc-v3
 Environment=ARC_SOURCE=/home/q/home-cloud/arc/spine-v3
+Environment=ARC_CLI_STATE=/home/q/.local/state/arc/cli.sqlite3
 Environment=ARC_LIBRARY_STATE=/srv/home-cloud/arc/library/library.sqlite3
 Environment=ARC_LIBRARY_VAULT=/mnt/hdd/arc-library
 Environment=ARC_ACQUISITION_BATCH=4
@@ -17,7 +25,7 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=read-only
-ReadWritePaths=/srv/home-cloud/arc /mnt/hdd/arc-library
+ReadWritePaths=/home/q/.local/state/arc /srv/home-cloud/arc /mnt/hdd/arc-library
 NoExecPaths=/mnt/hdd/arc-library/quarantine
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 LockPersonality=true

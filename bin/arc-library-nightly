@@ -9,7 +9,7 @@ import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, os.environ.get("ARC_SOURCE", str(Path(__file__).resolve().parents[1])))
 from arc_cli.library import LibraryStore  # noqa: E402
 
 
@@ -21,17 +21,21 @@ def main() -> int:
         if prior:
             print(prior[0]); return 0
         revision = store.revision
-    session = Path(os.environ.get("ARC_NIGHTLY_SESSION_FILE",
-                                  "/srv/home-cloud/arc/library/nightly.session"))
-    if not session.is_file():
-        print("REFUSED: provision a bounded ARC session at " + str(session), file=sys.stderr)
-        return 4
     arc = os.environ.get("ARC_SPINE", str(Path(__file__).with_name("arc")))
-    run = subprocess.run([
-        arc, "--json", "--session-file", str(session), "security", "nightly",
+    argv = [arc, "--json"]
+    configured_session = os.environ.get("ARC_NIGHTLY_SESSION_FILE")
+    if configured_session:
+        session = Path(configured_session)
+        if not session.is_file():
+            print("REFUSED: configured bounded ARC session is missing: " + str(session), file=sys.stderr)
+            return 4
+        argv.extend(["--session-file", str(session)])
+    argv.extend([
+        "security", "nightly",
         "--idempotency", key, "--expected-revision", str(revision),
         "--lock-scope", "library:nightly",
-    ], text=True)
+    ])
+    run = subprocess.run(argv, text=True)
     return run.returncode
 
 
