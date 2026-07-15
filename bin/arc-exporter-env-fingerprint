@@ -1,0 +1,24 @@
+#!/bin/sh
+set -eu
+
+# Root-only adapter: expose no exporter secrets, only the immutable facts Captain
+# needs to compare the live secret-bearing file with its approved baseline.
+source_file=/etc/bureauify/arc-exporter.env
+runtime_dir=/run/arc-integrity
+target=$runtime_dir/exporter-env.fingerprint
+
+test -f "$source_file"
+digest=$(sha256sum "$source_file")
+digest=${digest%% *}
+tmp=$(mktemp "$runtime_dir/.exporter-env.fingerprint.XXXXXX")
+trap 'rm -f "$tmp"' EXIT HUP INT TERM
+{
+  printf 'schema=arc.secret-fingerprint/v1\n'
+  printf 'path=%s\n' "$source_file"
+  printf 'sha256=%s\n' "$digest"
+  stat --printf='mode=%a\nuid=%u\ngid=%g\nsize=%s\nmtime=%Y\n' "$source_file"
+} >"$tmp"
+chmod 0644 "$tmp"
+chown root:root "$tmp"
+mv -f "$tmp" "$target"
+trap - EXIT HUP INT TERM

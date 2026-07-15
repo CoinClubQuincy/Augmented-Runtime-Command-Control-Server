@@ -922,12 +922,18 @@ def library_builtin(operation: str, args: list[str], actor: str,
         if operation == "acquisition.source.register":
             if len(values) != 2: raise ValueError("usage: library source register SRC-ID '<JSON>'")
             return acquisition.register_source(values[0], json.loads(values[1]), context)
+        if operation == "acquisition.catalogs.seed":
+            if values: raise ValueError("usage: library catalogs seed --idempotency KEY")
+            return acquisition.seed_default_catalogs(context)
         if operation == "acquisition.enqueue":
             if len(values) != 3: raise ValueError("usage: library acquisition enqueue ACQ-ID SRC-ID '<JSON>'")
             return acquisition.enqueue(values[0], values[1], json.loads(values[2]), context)
         if operation == "acquisition.poll":
             if len(values) != 1: raise ValueError("usage: library acquisition poll SRC-ID")
             return acquisition.poll(values[0], context)
+        if operation == "acquisition.retry_blocked_promotions":
+            if values: raise ValueError("usage: library acquisition retry --idempotency KEY")
+            return acquisition.retry_blocked_promotions(context)
         if operation == "acquisition.run":
             return acquisition.run_one(context)
         if operation == "entity.put" or operation.startswith("entity.put."):

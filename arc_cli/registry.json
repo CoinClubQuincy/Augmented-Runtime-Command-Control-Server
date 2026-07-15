@@ -12600,6 +12600,21 @@
       "surfaces": ["arc"]
     },
     {
+      "id": "library.acquisition.catalogs.seed.v3",
+      "path": "library catalogs seed",
+      "summary": "Seed ARC's governed documentation, standards, source, package, dataset, model, and security catalogs",
+      "domain": "library",
+      "provider": "builtin",
+      "operation": "acquisition.catalogs.seed",
+      "effect": "record",
+      "s_level": "S0",
+      "maturity": "operational",
+      "surfaces": ["arc"],
+      "seats": ["command", "pilot", "worker"],
+      "evidence": "signed-library-receipt",
+      "arg_policy": {"min": 1, "max": 20, "allow_options": true}
+    },
+    {
       "id": "library.acquisition.enqueue.v3",
       "path": "library acquisition enqueue",
       "summary": "Queue one bounded object from an allowlisted lawful source",
@@ -12621,6 +12636,21 @@
       "domain": "library",
       "provider": "builtin",
       "operation": "acquisition.run",
+      "effect": "record",
+      "s_level": "S0",
+      "maturity": "operational",
+      "surfaces": ["arc"],
+      "seats": ["command", "pilot", "worker"],
+      "evidence": "signed-library-receipt",
+      "arg_policy": {"min": 1, "max": 20, "allow_options": true}
+    },
+    {
+      "id": "library.acquisition.retry-promotions.v3",
+      "path": "library acquisition retry",
+      "summary": "Retry only preserved cross-mount CAS promotion failures after the verified copier repair",
+      "domain": "library",
+      "provider": "builtin",
+      "operation": "acquisition.retry_blocked_promotions",
       "effect": "record",
       "s_level": "S0",
       "maturity": "operational",

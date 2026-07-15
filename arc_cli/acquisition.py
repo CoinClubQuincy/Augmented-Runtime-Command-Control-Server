@@ -44,6 +44,70 @@ EXECUTABLE_TYPES = {
     "application/x-sharedlib", "application/x-shellscript",
 }
 
+DEFAULT_CATALOGS: dict[str, dict[str, Any]] = {
+    "SRC-pypi-updates": {
+        "name": "PyPI latest package releases", "source_type": "package-registry",
+        "authority": "Python Packaging Authority", "allowed_hosts": ["pypi.org"],
+        "license": "mixed-upstream; metadata-only", "category": "packages", "restricted": True,
+        "feed_url": "https://pypi.org/rss/updates.xml", "feed_format": "rss",
+        "max_items_per_poll": 100, "max_feed_bytes": 2_000_000, "max_object_bytes": 5_000_000,
+        "poll_interval_seconds": 1800,
+    },
+    "SRC-huggingface-models": {
+        "name": "Hugging Face recently modified models", "source_type": "model-registry",
+        "authority": "Hugging Face Hub", "allowed_hosts": ["huggingface.co"],
+        "license": "mixed-upstream; metadata-only", "category": "knowledge", "restricted": True,
+        "feed_url": "https://huggingface.co/api/models?sort=lastModified&direction=-1&limit=100",
+        "feed_format": "json-list", "json_kind": "huggingface-models", "max_items_per_poll": 100,
+        "max_feed_bytes": 3_000_000, "max_object_bytes": 5_000_000, "poll_interval_seconds": 3600,
+    },
+    "SRC-huggingface-datasets": {
+        "name": "Hugging Face recently modified datasets", "source_type": "dataset-registry",
+        "authority": "Hugging Face Hub", "allowed_hosts": ["huggingface.co"],
+        "license": "mixed-upstream; metadata-only", "category": "knowledge", "restricted": True,
+        "feed_url": "https://huggingface.co/api/datasets?sort=lastModified&direction=-1&limit=100",
+        "feed_format": "json-list", "json_kind": "huggingface-datasets", "max_items_per_poll": 100,
+        "max_feed_bytes": 3_000_000, "max_object_bytes": 5_000_000, "poll_interval_seconds": 3600,
+    },
+    "SRC-github-uv-releases": {
+        "name": "uv signed release source snapshots", "source_type": "source-repository",
+        "authority": "astral-sh/uv maintainers", "allowed_hosts": ["github.com", "codeload.github.com"],
+        "license": "Apache-2.0 OR MIT", "category": "source", "restricted": False,
+        "feed_url": "https://github.com/astral-sh/uv/releases.atom", "feed_format": "github-release-atom",
+        "github_repository": "astral-sh/uv", "max_items_per_poll": 10, "max_feed_bytes": 1_000_000,
+        "max_object_bytes": 150_000_000, "item_media_type": "application/gzip",
+        "force_security_audit": True, "poll_interval_seconds": 3600,
+    },
+    "SRC-nvd-modified": {
+        "name": "NVD modified CVE feed", "source_type": "security-advisory",
+        "authority": "NIST National Vulnerability Database", "allowed_hosts": ["nvd.nist.gov"],
+        "license": "U.S. Government work", "category": "knowledge", "restricted": False,
+        "feed_url": "https://nvd.nist.gov/feeds/json/cve/2.0/nvdcve-2.0-modified.json.gz",
+        "feed_format": "direct-object", "feed_media_type": "application/gzip",
+        "item_media_type": "application/gzip", "max_items_per_poll": 1, "max_feed_bytes": 50_000_000,
+        "max_object_bytes": 50_000_000, "poll_interval_seconds": 3600,
+    },
+    "SRC-cisa-kev": {
+        "name": "CISA Known Exploited Vulnerabilities catalog", "source_type": "security-advisory",
+        "authority": "U.S. Cybersecurity and Infrastructure Security Agency", "allowed_hosts": ["www.cisa.gov"],
+        "license": "U.S. Government work", "category": "knowledge", "restricted": False,
+        "feed_url": "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json",
+        "feed_format": "direct-object", "feed_media_type": "application/json",
+        "item_media_type": "application/json", "max_items_per_poll": 1, "max_feed_bytes": 20_000_000,
+        "max_object_bytes": 20_000_000, "poll_interval_seconds": 3600,
+    },
+    "SRC-python-docs": {
+        "name": "Python 3.14 text documentation", "source_type": "official-documentation",
+        "authority": "Python Software Foundation", "allowed_hosts": ["docs.python.org"],
+        "license": "PSF-2.0", "category": "knowledge", "restricted": False,
+        "feed_url": "https://docs.python.org/3/archives/python-3.14-docs-text.zip",
+        "feed_format": "direct-object", "feed_media_type": "application/zip",
+        "item_media_type": "application/zip", "max_items_per_poll": 1, "max_feed_bytes": 100_000_000,
+        "max_object_bytes": 100_000_000, "force_security_audit": True,
+        "poll_interval_seconds": 86400,
+    },
+}
+
 
 def _vault_root() -> Path:
     return Path(os.environ.get("ARC_LIBRARY_VAULT", "/mnt/hdd/arc-library"))
@@ -128,16 +192,34 @@ class AcquisitionManager:
         max_object = int(payload.get("max_object_bytes", min(STORAGE_BUDGET[payload["category"]], 10_000_000_000)))
         if not 1 <= max_object <= STORAGE_BUDGET[payload["category"]]:
             raise ValueError("source max_object_bytes is outside its category budget")
+        restricted = bool(payload.get("restricted", False))
+        acquisition_mode = str(payload.get("acquisition_mode", "metadata_only" if restricted else "artifact"))
+        if acquisition_mode not in {"artifact", "metadata_only"}:
+            raise ValueError("acquisition_mode must be artifact or metadata_only")
         normalized = {**payload, "allowed_hosts": sorted({str(x).lower() for x in hosts}),
-                      "max_object_bytes": max_object, "restricted": bool(payload.get("restricted", False))}
+                      "max_object_bytes": max_object, "restricted": restricted,
+                      "acquisition_mode": acquisition_mode,
+                      "force_security_audit": bool(payload.get("force_security_audit", False)),
+                      "poll_interval_seconds": max(600, min(604800, int(payload.get("poll_interval_seconds", 600))))}
         for key in ("manifest_url", "feed_url"):
             if normalized.get(key): validate_url(normalized[key], normalized["allowed_hosts"], resolve=False)
         if normalized.get("feed_url"):
             normalized["feed_format"] = normalized.get("feed_format", "rss")
-            if normalized["feed_format"] not in {"rss", "atom", "rfc-editor-rss"}:
-                raise ValueError("feed_format must be rss, atom, or rfc-editor-rss")
+            if normalized["feed_format"] not in {
+                "rss", "atom", "rfc-editor-rss", "github-release-atom", "json-list", "direct-object"
+            }:
+                raise ValueError("unsupported governed feed_format")
+            if normalized["feed_format"] == "json-list" and normalized.get("json_kind") not in {
+                "huggingface-models", "huggingface-datasets", "datagov-packages"
+            }:
+                raise ValueError("json-list requires a supported json_kind")
+            if normalized["feed_format"] == "github-release-atom" and not re.fullmatch(
+                r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", str(normalized.get("github_repository", ""))
+            ):
+                raise ValueError("github-release-atom requires an exact owner/repository")
             normalized["max_items_per_poll"] = max(1, min(500, int(normalized.get("max_items_per_poll", 100))))
-            normalized["max_feed_bytes"] = max(1024, min(5_000_000, int(normalized.get("max_feed_bytes", 1_000_000))))
+            feed_cap = 100_000_000 if normalized["feed_format"] == "direct-object" else 5_000_000
+            normalized["max_feed_bytes"] = max(1024, min(feed_cap, int(normalized.get("max_feed_bytes", 1_000_000))))
         def apply(db: Any, rev: int) -> Any:
             at = utcnow(); old = db.execute("SELECT created_at FROM acquisition_sources WHERE id=?", (source_id,)).fetchone()
             db.execute("INSERT OR REPLACE INTO acquisition_sources VALUES(?,?,?,?,?,?,?)",
@@ -145,6 +227,30 @@ class AcquisitionManager:
             return {"source_id": source_id, "enabled": True, "policy": normalized,
                     "external_claims_trusted": False}
         return self.store.mutate("acquisition.source.register", context, apply)
+
+    def seed_default_catalogs(self, context: MutationContext) -> dict[str, Any]:
+        results = []
+        for source_id, policy in DEFAULT_CATALOGS.items():
+            child = MutationContext.for_payload(
+                context.idempotency_key + ":" + source_id, self.store.revision, "library:source:" + source_id,
+                context.actor, "acquisition.source.register", policy)
+            results.append(self.register_source(source_id, policy, child)["data"])
+        return {"schema": "arc.catalog-seed/v1", "registered": len(results), "sources": results,
+                "external_claims_trusted": False, "automatic_execution": False}
+
+    def retry_blocked_promotions(self, context: MutationContext) -> dict[str, Any]:
+        """Retry only the exact cross-mount promotion failure fixed by the v3 CAS copier."""
+        def apply(db: Any, rev: int) -> Any:
+            rows = list(db.execute("""SELECT id,error FROM acquisition_jobs
+                                    WHERE state='blocked' AND error LIKE '%Invalid cross-device link%' LIMIT 100"""))
+            ids = [row["id"] for row in rows]
+            if ids:
+                marks = ",".join("?" for _ in ids)
+                db.execute(f"UPDATE acquisition_jobs SET state='retry',error=NULL,updated_at=?,revision=? WHERE id IN ({marks})",
+                           (utcnow(), rev, *ids))
+            return {"retried": len(ids), "job_ids": ids,
+                    "scope": "exact Invalid cross-device link promotion failures"}
+        return self.store.mutate("acquisition.retry_blocked_promotions", context, apply)
 
     def sources(self) -> dict[str, Any]:
         rows = []
@@ -219,13 +325,45 @@ class AcquisitionManager:
                      "digest": "sha256:" + hashlib.sha256(raw).hexdigest()}
 
     @staticmethod
-    def _feed_items(raw: bytes, policy: dict[str, Any]) -> list[dict[str, str]]:
+    def _feed_items(raw: bytes, policy: dict[str, Any]) -> list[dict[str, Any]]:
+        feed_format = policy["feed_format"]
+        if feed_format == "direct-object":
+            value = "sha256:" + hashlib.sha256(raw).hexdigest()
+            return [{"title": str(policy["name"])[:500], "url": str(policy["feed_url"]),
+                     "key": value, "published": "", "expected_digest": value,
+                     "media_type": str(policy.get("item_media_type", "application/octet-stream"))}]
+        if feed_format == "json-list":
+            document = json.loads(raw)
+            kind = policy["json_kind"]; rows: list[dict[str, Any]] = []
+            if kind in {"huggingface-models", "huggingface-datasets"}:
+                if not isinstance(document, list): raise ValueError("Hugging Face catalog is not a list")
+                prefix = "datasets/" if kind == "huggingface-datasets" else ""
+                for entry in document:
+                    if not isinstance(entry, dict): continue
+                    item_id = str(entry.get("id") or entry.get("modelId") or "")[:500]
+                    if not item_id or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", item_id): continue
+                    rows.append({"title": item_id, "url": f"https://huggingface.co/{prefix}{item_id}",
+                                 "key": item_id + ":" + str(entry.get("lastModified") or "unknown"),
+                                 "published": str(entry.get("lastModified") or "")[:100],
+                                 "metadata": entry})
+            else:
+                entries = document.get("result", {}).get("results", []) if isinstance(document, dict) else []
+                for entry in entries:
+                    if not isinstance(entry, dict): continue
+                    item_id = str(entry.get("name") or entry.get("identifier") or "")[:300]
+                    if not item_id or not re.fullmatch(r"[A-Za-z0-9_.-]+", item_id): continue
+                    rows.append({"title": str(entry.get("title") or item_id)[:500],
+                                 "url": "https://catalog.data.gov/dataset/" + item_id,
+                                 "key": item_id + ":" + str(entry.get("metadata_modified") or "unknown"),
+                                 "published": str(entry.get("metadata_modified") or "")[:100],
+                                 "metadata": entry})
+            return rows[:int(policy["max_items_per_poll"])]
         upper = raw[:4096].upper()
         if b"<!DOCTYPE" in upper or b"<!ENTITY" in upper:
             raise PermissionError("feed contains prohibited XML declarations")
         root = ET.fromstring(raw)
         rows = []
-        if policy["feed_format"] in {"rss", "rfc-editor-rss"}:
+        if feed_format in {"rss", "rfc-editor-rss"}:
             nodes = root.findall("./channel/item")
             for node in nodes:
                 rows.append({"title": (node.findtext("title") or "")[:500],
@@ -248,6 +386,8 @@ class AcquisitionManager:
         raw, feed_receipt = self._fetch_feed(source)
         items = self._feed_items(raw, policy)
         from .integrity import classify_injected_content
+        feed_risk = classify_injected_content(raw[:1_048_576], Path(feed_receipt["url"]).name,
+                                              str(policy.get("feed_media_type", "application/octet-stream")))
         reviewed = []
         for item in items:
             url = item["url"]
@@ -257,36 +397,75 @@ class AcquisitionManager:
                     reviewed.append({**item, "state": "held", "risk": {"hostile": True, "severity": "high",
                                             "signals": [{"kind": "unexpected-rfc-feed-link", "severity": "high"}]}}); continue
                 url = f"https://www.rfc-editor.org/rfc/rfc{match.group(1)}.txt"
+            elif policy["feed_format"] == "github-release-atom":
+                repo = str(policy["github_repository"])
+                prefix = f"https://github.com/{repo}/releases/tag/"
+                if not url.startswith(prefix):
+                    reviewed.append({**item, "state": "held", "risk": {"hostile": True, "severity": "high",
+                                            "signals": [{"kind": "unexpected-github-release-link", "severity": "high"}]}}); continue
+                tag = urllib.parse.unquote(url[len(prefix):])
+                if not tag or "/" in tag or ".." in tag:
+                    reviewed.append({**item, "state": "held", "risk": {"hostile": True, "severity": "high",
+                                            "signals": [{"kind": "unsafe-release-tag", "severity": "high"}]}}); continue
+                url = f"https://github.com/{repo}/archive/refs/tags/{urllib.parse.quote(tag, safe='._-')}.tar.gz"
             try:
                 validate_url(url, policy["allowed_hosts"], resolve=False)
                 risk = classify_injected_content((item["title"] + "\n" + url).encode(), Path(url).name, "text/plain")
-                state = "held" if risk["hostile"] or risk["active_content"] else "queue"
+                if feed_risk["hostile"]:
+                    risk = feed_risk
+                if risk["hostile"] or (risk["active_content"] and not policy.get("force_security_audit")):
+                    state = "held"
+                elif policy["acquisition_mode"] == "metadata_only":
+                    state = "metadata"
+                else:
+                    state = "queue"
             except Exception as exc:
                 risk = {"hostile": True, "severity": "critical", "signals": [
                     {"kind": "feed-policy-violation", "severity": "critical", "error_type": type(exc).__name__}]}
                 state = "held"
             reviewed.append({**item, "url": url, "state": state, "risk": risk})
         def apply(db: Any, rev: int) -> Any:
-            at = utcnow(); queued = held = duplicate = 0
+            at = utcnow(); queued = held = duplicate = metadata = 0
             for item in reviewed:
-                key = item["key"] or item["url"]
+                base_key = item["key"] or item["url"]
+                review_engine = item["risk"].get("engine", "unknown")
+                key = base_key + "#review=" + review_engine
                 discovery_id = "DISC-" + digest({"source": source_id, "key": key})[:32]
                 if db.execute("SELECT 1 FROM acquisition_discoveries WHERE id=?", (discovery_id,)).fetchone():
                     duplicate += 1; continue
-                prior_job = db.execute("SELECT id FROM acquisition_jobs WHERE source_id=? AND url=?", (source_id, item["url"])).fetchone()
+                expected = item.get("expected_digest")
+                prior_job = db.execute("""SELECT id FROM acquisition_jobs WHERE source_id=? AND url=?
+                  AND COALESCE(expected_digest,'')=COALESCE(?, '')""",
+                  (source_id, item["url"], expected)).fetchone()
                 state = "duplicate" if prior_job else item["state"]
                 db.execute("INSERT INTO acquisition_discoveries VALUES(?,?,?,?,?,?,?,?,?)",
                     (discovery_id, source_id, key, item["url"], state, canonical(item["risk"]),
-                     canonical({"title": item["title"], "published": item["published"], "feed": feed_receipt}), at, rev))
+                     canonical({"title": item["title"], "published": item["published"], "feed": feed_receipt,
+                                "metadata": item.get("metadata", {})}), at, rev))
                 if state == "queue":
-                    job_id = "ACQ-" + digest({"source": source_id, "url": item["url"]})[:32]
+                    job_id = "ACQ-" + digest({"source": source_id, "url": item["url"], "expected": expected})[:32]
                     db.execute("""INSERT INTO acquisition_jobs(id,source_id,url,expected_digest,category,max_bytes,
                       media_type,license,state,attempts,not_before,created_at,updated_at,revision)
                       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                      (job_id, source_id, item["url"], None, policy["category"], policy["max_object_bytes"],
-                       "text/plain", policy["license"], "queued", 0, None, at, at, rev)); queued += 1
+                      (job_id, source_id, item["url"], expected, policy["category"], policy["max_object_bytes"],
+                       item.get("media_type") or policy.get("item_media_type") or "application/octet-stream",
+                       policy["license"], "queued", 0, None, at, at, rev)); queued += 1
                 elif state == "held": held += 1
+                elif state == "metadata": metadata += 1
                 else: duplicate += 1
+                item_assertion_id = "ASR-discovery-" + digest({"source": source_id, "key": key})[:32]
+                item_value = {"title": item["title"], "url": item["url"], "published": item["published"],
+                              "metadata": item.get("metadata", {}), "disposition": state}
+                item_document = {"subject_id": source_id, "predicate": "catalog_discovery", "value": item_value,
+                                 "source_id": source_id, "source_type": policy["source_type"],
+                                 "acquisition_method": "bounded HTTPS catalog poll", "valid_from": at}
+                db.execute("INSERT INTO assertions VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                  (item_assertion_id, source_id, "catalog_discovery", canonical(item_value), "claim", source_id,
+                   policy["source_type"], item_document["acquisition_method"], discovery_id, context.actor,
+                   policy.get("authority"), at, None, at, canonical([feed_receipt, item["risk"]]),
+                   "sha256:" + digest(item_document), .6, "live", policy.get("jurisdiction"),
+                   canonical({"license": policy["license"], "metadata_only": state == "metadata"}), None,
+                   "poll continuously", "unknown", None, None, SCHEMA, self.store._signature(item_document), rev))
             assertion_id = "ASR-feed-" + uuid.uuid4().hex
             document = {"subject_id": source_id, "predicate": "feed_observation",
                         "value": {"digest": feed_receipt["digest"], "items": len(items)},
@@ -302,7 +481,8 @@ class AcquisitionManager:
             db.execute("UPDATE acquisition_sources SET last_polled_at=?,updated_at=?,revision=? WHERE id=?",
                        (at, at, rev, source_id))
             return {"source_id": source_id, "feed": feed_receipt, "observed": len(items),
-                    "queued": queued, "held": held, "duplicate": duplicate, "assertion_id": assertion_id,
+                    "queued": queued, "metadata": metadata, "held": held, "duplicate": duplicate,
+                    "assertion_id": assertion_id, "feed_risk": feed_risk,
                     "smith_reviewed": len(reviewed)}
         return self.store.mutate("acquisition.poll", context, apply)
 
@@ -355,7 +535,11 @@ class AcquisitionManager:
             executable = _is_executable(Path(name), media, inspection[:512])
             from .integrity import classify_injected_content
             smith = classify_injected_content(inspection, name, media or "")
-            active = executable or smith["active_content"]
+            active = executable or smith["active_content"] or bool(policy.get("force_security_audit"))
+            if policy.get("force_security_audit") and not smith["active_content"]:
+                smith = {**smith, "active_content": True, "severity": "medium",
+                         "signals": [*smith["signals"], {"kind": "policy-mandated-security-audit",
+                                                          "severity": "medium"}]}
             if smith["hostile"]:
                 target = self.quarantine / ("sha256-" + value)
                 disposition = "smith_quarantined"
@@ -366,8 +550,33 @@ class AcquisitionManager:
                 target = self.objects / value[:2] / value[2:4] / value
                 target.parent.mkdir(parents=True, exist_ok=True, mode=0o750)
                 disposition = "vaulted"
-            if target.exists(): part.unlink()
-            else: os.replace(part, target)
+            if target.exists():
+                part.unlink()
+            elif disposition == "vaulted":
+                # Quarantine is intentionally a separate bind-mount boundary. Copy into a
+                # same-directory temporary CAS object, verify the copy, then rename atomically.
+                temp_target = target.parent / (".promote-" + uuid.uuid4().hex)
+                copied = hashlib.sha256()
+                try:
+                    src_fd = os.open(part, os.O_RDONLY | os.O_NOFOLLOW)
+                    dst_fd = os.open(temp_target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o640)
+                    with os.fdopen(src_fd, "rb") as src, os.fdopen(dst_fd, "wb") as dst:
+                        while True:
+                            chunk = src.read(1024 * 1024)
+                            if not chunk: break
+                            copied.update(chunk); dst.write(chunk)
+                        dst.flush(); os.fsync(dst.fileno())
+                    if copied.hexdigest() != value:
+                        raise OSError("CAS promotion copy digest mismatch")
+                    os.replace(temp_target, target)
+                    directory_fd = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
+                    try: os.fsync(directory_fd)
+                    finally: os.close(directory_fd)
+                    part.unlink()
+                finally:
+                    if temp_target.exists(): temp_target.unlink()
+            else:
+                os.replace(part, target)
             return {"ok": True, "digest": "sha256:" + value, "bytes": total,
                     "path": str(target), "media_type": media or mimetypes.guess_type(final_url)[0],
                     "executable": active, "disposition": disposition, "network": network,

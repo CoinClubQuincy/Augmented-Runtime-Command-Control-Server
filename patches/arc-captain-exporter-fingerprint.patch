@@ -1,0 +1,24 @@
+--- arc-captain.before
++++ arc-captain.after
+@@
+-    ("exporter-env", os.environ.get("ARC_EXPORTER_ENV", "/etc/bureauify/arc-exporter.env"), 0o600),
++    ("exporter-env", os.environ.get("ARC_EXPORTER_FINGERPRINT", "/run/arc-integrity/exporter-env.fingerprint"), 0o644),
+@@
+-    report = {}
++    report = {}
++    prior_findings = _fold(_read_jsonl("integrity-findings.jsonl"))
+@@
+         if state in ("modified", "missing", "permission_drift", "untracked"):
+             _append("integrity-findings.jsonl", {
+@@
+                 "state": "open", "signature": sign_record(_hash(name + state + now()))})
++        elif state == "verified":
++            prior = prior_findings.get(f"DRIFT-{name}", {})
++            if prior.get("state") in ("open", "suspicion"):
++                _append("integrity-findings.jsonl", {
++                    "id": f"DRIFT-{name}", "ts": now(), "violationType": "control_plane_drift",
++                    "severity": prior.get("severity", "high"),
++                    "observation": f"control-plane artifact '{name}' now matches the approved baseline",
++                    "evidence": f"deployed={report[name]['current']} baseline={report[name]['baseline']} path={path}",
++                    "state": "resolved", "resolved_by": "Captain deterministic drift reconciliation",
++                    "signature": sign_record(_hash(name + state + now()))})

@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 import time
+import datetime as dt
 from pathlib import Path
 
 sys.path.insert(0, os.environ.get("ARC_SOURCE", str(Path(__file__).resolve().parents[1])))
@@ -19,8 +20,14 @@ def main() -> int:
     session = os.environ.get("ARC_ACQUISITION_SESSION_FILE")
     completed = []; polls = []
     with LibraryStore() as store:
-        feed_sources = [row["id"] for row in store.db.execute(
-            "SELECT id FROM acquisition_sources WHERE enabled=1 AND json_extract(payload_json,'$.feed_url') IS NOT NULL")]
+        feed_sources = []
+        current = dt.datetime.now(dt.timezone.utc)
+        for row in store.db.execute("""SELECT id,payload_json,last_polled_at FROM acquisition_sources
+                                      WHERE enabled=1 AND json_extract(payload_json,'$.feed_url') IS NOT NULL"""):
+            policy = json.loads(row["payload_json"]); interval = int(policy.get("poll_interval_seconds", 600))
+            last = dt.datetime.fromisoformat(row["last_polled_at"].replace("Z", "+00:00")) if row["last_polled_at"] else None
+            if last is None or (current - last).total_seconds() >= interval:
+                feed_sources.append(row["id"])
     for source_id in feed_sources:
         with LibraryStore() as store: revision = store.revision
         argv = [arc, "--json", "--verbose"]

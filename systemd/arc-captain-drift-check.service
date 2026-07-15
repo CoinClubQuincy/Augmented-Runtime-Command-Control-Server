@@ -1,0 +1,13 @@
+[Unit]
+Description=ARC signed control-plane drift check
+Requires=arc-exporter-env-fingerprint.service
+After=arc-exporter-env-fingerprint.service
+
+[Service]
+Type=oneshot
+User=q
+EnvironmentFile=/etc/bureauify/arc-exporter.env
+Environment=ARC_EXPORTER_FINGERPRINT=/run/arc-integrity/exporter-env.fingerprint
+ExecStart=/home/q/home-cloud/arc/bin/arc-captain drift-check
+NoNewPrivileges=true
+PrivateTmp=true

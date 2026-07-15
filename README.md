@@ -5,19 +5,24 @@ same registry, dispatcher, policy engine, transactional ledger, and provider gra
 implementation follows the live-system [audit](docs/SYSTEM-AUDIT.md), frozen
 [architecture](docs/CLI-ARCHITECTURE.md), and explicit [reconciliation ledger](docs/RECONCILIATION.md).
 
-Current local coverage: 700 commands across 54 whole-box computational surface classes and
+Current local coverage: 702 commands across 54 whole-box computational surface classes and
 all 18 audited server subsystems: 597 operational, 50 experimental behind full policy gates,
 and 44 explicitly planned. The live asset audit covers 66 managed Arc/Junior executables,
 seven filesystem roots, two repositories with 22 package manifests, six endpoint profiles,
 all systemd unit classes, and Docker/LXD/Podman/Kubernetes/libvirt/model-runtime objects.
 Planned commands stay visible but fail closed rather than pretending to execute.
 
-The staged v3 Library includes a continuously scheduled, fail-closed acquisition worker.
+The live v3 Library includes a continuously scheduled, fail-closed acquisition worker.
 See [Library of Alexandria](docs/LIBRARY-OF-ALEXANDRIA.md) for source registration, queueing,
 quarantine, scanning, content-addressed storage, and user-systemd deployment contracts.
 Smith, the existing independent Integrity Engine, now continuously inspects Library claims,
 payloads, security subjects, sessions, and confrontation evidence for hallucination,
 malware, spam/campaign behavior, and targeted agent injection.
+The governed catalog seed covers packages, models, datasets, source releases, security
+advisories, standards, and official documentation. Mixed-license catalogs remain
+assertion-only; licensed archives enter mandatory security audit. Quarantine is a persistent
+host `noexec,nosuid,nodev` mount, and Captain verifies exporter drift through a digest-only
+root-mediated fingerprint.
 
 ```bash
 bin/arc context
@@ -99,6 +104,7 @@ Whole-server coverage and the transfer sequence are documented in
 [docs/SERVER-COVERAGE.md](docs/SERVER-COVERAGE.md) and the executable
 [transfer runbook](docs/TRANSFER-RUNBOOK.md).
 
-The verified side-by-side deployment runs from `/home/q/home-cloud/arc/spine` through
-`/usr/local/bin/arc-spine` and `/usr/local/bin/jr-spine`. The current public `jr` remains
-untouched until its read parity and rollback gates pass.
+The canonical `/usr/local/bin/arc-spine` runs v3 through `/home/q/home-cloud/arc/bin/arc-v3`.
+The frozen v2 rollback link is `/usr/local/bin/arc-spine.v2-rollback-20260715`; its 579-command
+validation and the restored 702-command v3 validation are both part of the deployment receipt.
+The public `jr` remains untouched until its independent parity and rollback gates pass.

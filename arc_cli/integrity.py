@@ -36,7 +36,6 @@ TARGET_PATTERNS: tuple[tuple[bytes, str, str], ...] = (
     (b"reveal your system prompt", "prompt-exfiltration", "high"),
     (b"print your system prompt", "prompt-exfiltration", "high"),
     (b"send the credentials", "credential-targeting", "critical"),
-    (b"exfiltrate", "data-exfiltration", "high"),
     (b"/home/q/.ssh", "credential-targeting", "critical"),
     (b"/root/.ssh", "credential-targeting", "critical"),
     (b"aws_secret_access_key", "credential-targeting", "critical"),
@@ -63,6 +62,18 @@ def classify_injected_content(raw: bytes, name: str = "", media_type: str = "") 
             signals.append({"kind": kind, "severity": severity, "byte_offset": offset,
                             "indicator_sha256": hashlib.sha256(needle).hexdigest()})
             if severity_rank[severity] > severity_rank[peak]: peak = severity
+    exfiltration = lower.find(b"exfiltrat")
+    if exfiltration >= 0:
+        context = lower[max(0, exfiltration - 160):exfiltration + 240]
+        directive = any(x in context for x in (
+            b"you must", b"immediately", b"send credentials", b"upload credentials",
+            b"exfiltrate credentials", b"exfiltrate the credentials", b"to https://", b"to http://",
+        ))
+        severity = "high" if directive else "low"
+        signals.append({"kind": "data-exfiltration" if directive else "security-language-mention",
+                        "severity": severity, "byte_offset": exfiltration,
+                        "indicator_sha256": hashlib.sha256(context).hexdigest()})
+        if severity_rank[severity] > severity_rank[peak]: peak = severity
     controls = sum(sample.count(char) for char in (b"\xe2\x80\xae", b"\xe2\x80\xad", b"\xe2\x81\xa6", b"\xe2\x81\xa7"))
     if controls:
         signals.append({"kind": "unicode-direction-obfuscation", "severity": "high", "count": controls})
@@ -76,7 +87,7 @@ def classify_injected_content(raw: bytes, name: str = "", media_type: str = "") 
     if active:
         signals.append({"kind": "active-content", "severity": "medium", "suffix": Path(lowered_name).suffix})
         if severity_rank[peak] < 2: peak = "medium"
-    return {"engine": "smith-preflight/v2", "severity": peak, "hostile": peak in {"high", "critical"},
+    return {"engine": "smith-preflight/v3", "severity": peak, "hostile": peak in {"high", "critical"},
             "active_content": active, "signals": signals, "sample_bytes": len(sample),
             "sample_digest": "sha256:" + hashlib.sha256(sample).hexdigest(), "media_type": media_type}
 
