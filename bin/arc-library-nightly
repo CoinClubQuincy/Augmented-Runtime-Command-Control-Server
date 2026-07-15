@@ -1,0 +1,39 @@
+#!/usr/bin/env python3
+"""Governed nightly entrypoint; it never bypasses the ARC dispatcher."""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from arc_cli.library import LibraryStore  # noqa: E402
+
+
+def main() -> int:
+    day = time.strftime("%Y-%m-%d", time.gmtime())
+    key = f"library-nightly:{day}"
+    with LibraryStore() as store:
+        prior = store.db.execute("SELECT result_json FROM idempotency WHERE idempotency_key=?", (key,)).fetchone()
+        if prior:
+            print(prior[0]); return 0
+        revision = store.revision
+    session = Path(os.environ.get("ARC_NIGHTLY_SESSION_FILE",
+                                  "/srv/home-cloud/arc/library/nightly.session"))
+    if not session.is_file():
+        print("REFUSED: provision a bounded ARC session at " + str(session), file=sys.stderr)
+        return 4
+    arc = os.environ.get("ARC_SPINE", str(Path(__file__).with_name("arc")))
+    run = subprocess.run([
+        arc, "--json", "--session-file", str(session), "security", "nightly",
+        "--idempotency", key, "--expected-revision", str(revision),
+        "--lock-scope", "library:nightly",
+    ], text=True)
+    return run.returncode
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

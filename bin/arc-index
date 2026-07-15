@@ -1,0 +1,49 @@
+#!/usr/bin/env python3
+"""Read-only canonical ARC indexer.
+
+The legacy indexer guessed from scripts and filesystem paths. This projection consumes the
+v3 command registry and Library database directly; canonical data remains in those sources.
+"""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from arc_cli.library import LibraryStore  # noqa: E402
+from arc_cli.registry import Registry  # noqa: E402
+
+
+def main() -> int:
+    args = sys.argv[1:]
+    surface = args.pop(0) if args else "status"
+    query = " ".join(args).lower()
+    registry = Registry.load()
+    if surface == "status":
+        with LibraryStore() as store:
+            payload = {"schema": "arc.index/v3", "canonical_registry": registry.schema,
+                       "registry_fingerprint": registry.fingerprint,
+                       "commands": len(registry.commands), "library": store.inventory(),
+                       "rebuildable": True}
+    elif surface == "registry":
+        rows = [c.raw for c in registry.commands if not query or query in json.dumps(c.raw).lower()]
+        payload = {"schema": "arc.index/v3", "source": "canonical-registry",
+                   "fingerprint": registry.fingerprint, "results": rows, "count": len(rows)}
+    elif surface == "library":
+        entity_type = args[0] if args and args[0] != "*" else None
+        text = " ".join(args[1:] if entity_type else args)
+        with LibraryStore() as store:
+            rows = store.search(entity_type, text)
+        payload = {"schema": "arc.index/v3", "source": "canonical-library",
+                   "results": rows, "count": len(rows)}
+    else:
+        print("usage: arc-index [status|registry [query]|library [type|*] [query]]", file=sys.stderr)
+        return 64
+    print(json.dumps(payload, indent=2, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,187 @@
+import datetime as dt
+import hashlib
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from arc_cli.library import (
+    IdempotencyConflict,
+    LibraryStore,
+    MutationContext,
+    RevisionConflict,
+    effective_confidence,
+)
+
+
+class LibraryTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.store = LibraryStore(str(Path(self.temp.name) / "library.sqlite3"))
+        self.addCleanup(self.store.close)
+        self.sequence = 0
+
+    def context(self, operation="test", payload=None, scope=None):
+        self.sequence += 1
+        return MutationContext.for_payload(
+            f"test-{self.sequence}", self.store.revision, scope or operation, "human:q",
+            operation, payload if payload is not None else {"sequence": self.sequence},
+        )
+
+    def put(self, entity_id, entity_type, payload):
+        return self.store.put_entity(entity_id, entity_type, payload,
+                                     self.context("entity.put", payload, entity_id))
+
+    def relation(self, relation_id, source, target, kind):
+        return self.store.add_relation(relation_id, source, target, kind,
+                                       self.context("relation.add", [source, target, kind], relation_id))
+
+    def test_mutations_are_revisioned_signed_idempotent_and_fenced(self):
+        payload = {"title": "durable objective"}
+        context = MutationContext.for_payload("same-key", 0, "OBJ-one", "human:q", "entity.put", payload)
+        first = self.store.put_entity("OBJ-one", "objective", payload, context)
+        replay = self.store.put_entity("OBJ-one", "objective", payload, context)
+        self.assertEqual(1, first["revision"])
+        self.assertEqual(first["receipt_event"], replay["receipt_event"])
+        self.assertTrue(replay["idempotent_replay"])
+        self.assertTrue(first["signature"].startswith("hmac-sha256:"))
+        self.assertEqual(1, first["fencing_token"])
+        self.assertTrue(self.store.verify_chain()["valid"])
+
+        wrong = MutationContext.for_payload("same-key", 1, "OBJ-one", "human:q", "entity.put", {"different": True})
+        with self.assertRaises(IdempotencyConflict):
+            self.store.put_entity("OBJ-one", "objective", {"different": True}, wrong)
+        stale = MutationContext.for_payload("new-key", 0, "OBJ-two", "human:q", "entity.put", {})
+        with self.assertRaises(RevisionConflict):
+            self.store.put_entity("OBJ-two", "objective", {}, stale)
+
+    def test_external_observation_is_immutable_bitemporal_assertion(self):
+        self.put("OBJ-time", "objective", {"title": "time travel"})
+        context = self.context("assertion.observe", scope="OBJ-time")
+        self.store.observe(
+            assertion_id="ASR-time", subject_id="OBJ-time", predicate="available", value=True,
+            source_id="registry.example", source_type="package-registry",
+            acquisition_method="signed HTTP retrieval", retrieval_receipt="EV-fetch",
+            evidence=[{"digest": "sha256:abc"}], base_confidence=.8, volatility="live",
+            valid_from="1999-01-01T00:00:00Z", context=context,
+        )
+        # Backdated valid time does not make the assertion known before acquisition.
+        self.assertEqual([], self.store.assertions("OBJ-time", valid_at="2000-01-01T00:00:00Z",
+                                                   known_at="2000-01-01T00:00:00Z"))
+        current = self.store.assertions("OBJ-time", valid_at="2000-01-01T00:00:00Z")
+        self.assertEqual(1, len(current))
+        self.assertEqual("unknown", current[0]["verification_state"])
+        with self.assertRaises(Exception):
+            self.store.db.execute("UPDATE assertions SET base_confidence=1 WHERE id='ASR-time'")
+
+    def test_confidence_decay_uses_volatility_half_life(self):
+        observed = dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc)
+        one_day = (observed + dt.timedelta(days=1)).isoformat()
+        thirty_days = (observed + dt.timedelta(days=30)).isoformat()
+        self.assertAlmostEqual(.5, effective_confidence(1, observed.isoformat(), "live", one_day), places=6)
+        self.assertAlmostEqual(.5, effective_confidence(1, observed.isoformat(), "release", thirty_days), places=6)
+
+    def test_resolution_returns_unknown_instead_of_fabricating_candidate(self):
+        self.put("OBJ-empty", "objective", {"title": "unmet"})
+        result = self.store.resolve("OBJ-empty", registry_fingerprint="sha256:test")
+        self.assertEqual("unknown", result["state"])
+        self.assertNotIn("selected", result)
+
+    def test_resolution_surfaces_unresolved_contradiction(self):
+        self.put("OBJ-conflict", "objective", {"title": "conflict"})
+        for index, value in ((1, True), (2, False)):
+            self.store.observe(assertion_id=f"ASR-conflict-{index}", subject_id="OBJ-conflict",
+                predicate="available", value=value, source_id=f"source-{index}", source_type="report",
+                acquisition_method="observation", evidence=[], base_confidence=.8, volatility="live",
+                context=self.context("assertion.observe", index))
+        self.store.link_assertions("ASR-conflict-1", "ASR-conflict-2", "contradicts",
+                                   self.context("assertion.contradicts"))
+        self.assertEqual("contradictory", self.store.resolve("OBJ-conflict")["state"])
+
+    def test_updates_do_not_inherit_security_and_revocation_propagates(self):
+        d1 = "sha256:" + hashlib.sha256(b"v1").hexdigest()
+        d2 = "sha256:" + hashlib.sha256(b"v2").hexdigest()
+        self.store.intake_security("SEC-v1", d1, "deps:one", self.context("security.intake", d1))
+        self.store.assess_security("SEC-v1", 3, [{"sandbox": "passed"}], [],
+                                   self.context("security.tier3", d1))
+        self.store.promote_security("SEC-v1", "qualified", self.context("security.promote", d1))
+        self.store.intake_security("SEC-v2", d2, "deps:two", self.context("security.intake", d2))
+        states = {r["id"]: r["state"] for r in self.store.db.execute("SELECT id,state FROM security_subjects")}
+        self.assertEqual("security_qualified", states["SEC-v1"])
+        self.assertEqual("awaiting_audit", states["SEC-v2"])
+
+        self.relation("REL-security", "SEC-v2", "SEC-v1", "depends_on")
+        receipt = self.store.revoke("SEC-v1", self.context("security.revoke", "SEC-v1"), "compromised key")
+        self.assertEqual(["SEC-v1", "SEC-v2"], receipt["data"]["affected_closure"])
+        self.assertEqual(0, self.store.security_posture()["eligible"])
+
+    def test_resilience_maturity_and_decision_replay_are_reproducible(self):
+        self.put("OBJ-build", "objective", {"title": "Build offline"})
+        self.put("CAP-build", "capability", {
+            "functional_coverage": 100, "interface_recipe_coverage": 100,
+            "environment_coverage": 90, "security_freshness": 100, "confidence": .9,
+            "production_evidence": 90, "recovery_success": 90, "rollback_tested": True,
+        })
+        for index, deps in ((1, ["vendor-a"]), (2, ["vendor-b"])):
+            self.put(f"IMP-build-{index}", "implementation", {
+                "qualified": True, "offline": index == 1, "critical_dependencies": deps,
+                "quality": 90-index, "cost_efficiency": 80, "reversibility": 90,
+                "resilience": 90, "optionality": 95 if index == 1 else 70,
+                "confidence": .9,
+                "policy_eligible": True, "environment_compatible": True,
+            })
+            self.relation(f"REL-cap-{index}", "CAP-build", f"IMP-build-{index}", "implemented_by")
+            self.relation(f"REL-obj-{index}", "OBJ-build", f"IMP-build-{index}", "candidate")
+            art = "sha256:" + hashlib.sha256(f"implementation-{index}".encode()).hexdigest()
+            self.store.intake_security(f"SEC-build-{index}", art, f"deps:{index}",
+                self.context("security.intake", art), implementation_id=f"IMP-build-{index}")
+            self.store.assess_security(f"SEC-build-{index}", 3, [{"sandbox": "passed"}], [],
+                                       self.context("security.tier3", art))
+            self.store.promote_security(f"SEC-build-{index}", "qualified",
+                                        self.context("security.promote", art))
+
+        resilience = self.store.resilience("CAP-build")
+        self.assertEqual("resilient", resilience["state"])
+        maturity = self.store.maturity("CAP-build")
+        self.assertEqual("excellent", maturity["band"])
+
+        receipt = self.store.record_decision("DEC-build", "OBJ-build",
+            self.context("decision.record", "OBJ-build"), "sha256:registry")
+        self.assertEqual("selected", receipt["data"]["state"])
+        replay = self.store.replay_decision("DEC-build")
+        self.assertTrue(replay["matches_original"])
+        self.assertEqual("IMP-build-1", replay["recomputed"]["selected"]["id"])
+
+    def test_nightly_generates_work_but_never_executes_or_deletes(self):
+        self.store.intake_security(
+            "SEC-waiting", "sha256:" + hashlib.sha256(b"waiting").hexdigest(), "deps:none",
+            self.context("security.intake", "waiting"),
+        )
+        result = self.store.nightly(self.context("library.nightly"))["data"]
+        self.assertTrue(result["generated_work"])
+        self.assertEqual(0, result["executed"])
+        self.assertEqual(0, result["deleted"])
+        self.assertEqual(0, result["authority_granted"])
+
+    def test_immutable_environment_recipe_dag_and_pack_activation_contracts(self):
+        self.put("ENV-linux", "environment", {"snapshot_digest": "sha256:env", "os": "linux"})
+        with self.assertRaises(ValueError):
+            self.store.put_entity("ENV-linux", "environment", {"snapshot_digest": "sha256:changed"},
+                                  self.context("entity.put", "changed"))
+        with self.assertRaises(ValueError):
+            self.store.put_entity("REC-cycle", "recipe", {
+                "steps": [{"id": "a"}, {"id": "b"}], "edges": [["a", "b"], ["b", "a"]],
+            }, self.context("entity.put", "cycle"))
+        self.put("CAP-pack", "capability", {})
+        self.put("PACK-offline", "pack", {"profile": "offline", "capabilities": ["CAP-pack"]})
+        result = self.store.activate_pack("PACK-offline", "offline", self.context("pack.activate"))["data"]
+        self.assertEqual([], result["started_services"])
+        self.assertFalse(result["silent_substitution"])
+        self.assertEqual("degraded", result["state"])
+
+
+if __name__ == "__main__":
+    unittest.main()

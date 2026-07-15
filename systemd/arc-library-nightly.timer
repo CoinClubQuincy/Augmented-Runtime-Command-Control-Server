@@ -1,0 +1,11 @@
+[Unit]
+Description=Nightly ARC Library reassessment
+
+[Timer]
+OnCalendar=*-*-* 02:40:00
+Persistent=true
+RandomizedDelaySec=20m
+Unit=arc-library-nightly.service
+
+[Install]
+WantedBy=timers.target

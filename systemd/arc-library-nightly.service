@@ -1,0 +1,16 @@
+[Unit]
+Description=ARC Library governed security and entropy reassessment
+After=local-fs.target
+ConditionPathExists=/srv/home-cloud/arc/library/nightly.session
+
+[Service]
+Type=oneshot
+User=q
+Group=q
+ExecStart=/home/q/home-cloud/arc/spine/bin/arc-library-nightly
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/srv/home-cloud/arc/library /srv/home-cloud/arc
+UMask=0077

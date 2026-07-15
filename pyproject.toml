@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "arc-spine"
+version = "0.5.0"
+description = "Unified command spine for Arc and Junior"
+requires-python = ">=3.10"
+
+[project.scripts]
+arc = "arc_cli.cli:arc_main"
+jr = "arc_cli.cli:jr_main"
+
+[tool.setuptools.package-data]
+arc_cli = ["registry.json"]
