@@ -263,6 +263,9 @@ class LibraryTests(unittest.TestCase):
         self.assertIn("security-language-mention", {x["kind"] for x in report["signals"]})
         self.assertTrue(attack["hostile"])
         self.assertIn("data-exfiltration", {x["kind"] for x in attack["signals"]})
+        compressed = classify_injected_content(b"\xe2\x80\xae random compressed bytes", "source.tar.gz", "application/gzip")
+        self.assertFalse(compressed["hostile"])
+        self.assertEqual([], compressed["signals"])
 
     def test_smith_repeated_finding_stays_open_without_scan_churn(self):
         first = _finding("target:test", "prompt-injection", "fixture", ["one"], "medium", {})

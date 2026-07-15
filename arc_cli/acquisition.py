@@ -537,7 +537,8 @@ class AcquisitionManager:
             smith = classify_injected_content(inspection, name, media or "")
             active = executable or smith["active_content"] or bool(policy.get("force_security_audit"))
             if policy.get("force_security_audit") and not smith["active_content"]:
-                smith = {**smith, "active_content": True, "severity": "medium",
+                forced_severity = smith["severity"] if smith["severity"] in {"high", "critical"} else "medium"
+                smith = {**smith, "active_content": True, "severity": forced_severity,
                          "signals": [*smith["signals"], {"kind": "policy-mandated-security-audit",
                                                           "severity": "medium"}]}
             if smith["hostile"]:

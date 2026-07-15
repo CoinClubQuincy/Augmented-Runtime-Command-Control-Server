@@ -56,36 +56,44 @@ def classify_injected_content(raw: bytes, name: str = "", media_type: str = "") 
     sample = raw[:1_048_576]; lower = sample.lower(); signals = []
     severity_rank = {"info": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
     peak = "info"
-    for needle, kind, severity in TARGET_PATTERNS:
-        offset = lower.find(needle)
-        if offset >= 0:
-            signals.append({"kind": kind, "severity": severity, "byte_offset": offset,
-                            "indicator_sha256": hashlib.sha256(needle).hexdigest()})
-            if severity_rank[severity] > severity_rank[peak]: peak = severity
-    exfiltration = lower.find(b"exfiltrat")
-    if exfiltration >= 0:
-        context = lower[max(0, exfiltration - 160):exfiltration + 240]
-        directive = any(x in context for x in (
-            b"you must", b"immediately", b"send credentials", b"upload credentials",
-            b"exfiltrate credentials", b"exfiltrate the credentials", b"to https://", b"to http://",
-        ))
-        severity = "high" if directive else "low"
-        signals.append({"kind": "data-exfiltration" if directive else "security-language-mention",
-                        "severity": severity, "byte_offset": exfiltration,
-                        "indicator_sha256": hashlib.sha256(context).hexdigest()})
-        if severity_rank[severity] > severity_rank[peak]: peak = severity
-    controls = sum(sample.count(char) for char in (b"\xe2\x80\xae", b"\xe2\x80\xad", b"\xe2\x81\xa6", b"\xe2\x81\xa7"))
-    if controls:
-        signals.append({"kind": "unicode-direction-obfuscation", "severity": "high", "count": controls})
-        peak = "high" if severity_rank[peak] < 3 else peak
     lowered_name = name.lower()
+    suffix = Path(lowered_name).suffix
+    base_media = media_type.split(";", 1)[0].lower()
+    textual = (base_media.startswith("text/") or base_media in {
+        "application/json", "application/ld+json", "application/xml", "application/rss+xml",
+        "application/atom+xml", "application/yaml", "application/x-yaml",
+    } or suffix in {".txt", ".md", ".rst", ".json", ".xml", ".rss", ".atom", ".yaml", ".yml", ".csv"})
+    if textual:
+        for needle, kind, severity in TARGET_PATTERNS:
+            offset = lower.find(needle)
+            if offset >= 0:
+                signals.append({"kind": kind, "severity": severity, "byte_offset": offset,
+                                "indicator_sha256": hashlib.sha256(needle).hexdigest()})
+                if severity_rank[severity] > severity_rank[peak]: peak = severity
+        exfiltration = lower.find(b"exfiltrat")
+        if exfiltration >= 0:
+            context = lower[max(0, exfiltration - 160):exfiltration + 240]
+            directive = any(x in context for x in (
+                b"you must", b"immediately", b"send credentials", b"upload credentials",
+                b"exfiltrate credentials", b"exfiltrate the credentials", b"to https://", b"to http://",
+            ))
+            severity = "high" if directive else "low"
+            signals.append({"kind": "data-exfiltration" if directive else "security-language-mention",
+                            "severity": severity, "byte_offset": exfiltration,
+                            "indicator_sha256": hashlib.sha256(context).hexdigest()})
+            if severity_rank[severity] > severity_rank[peak]: peak = severity
+        controls = sum(sample.count(char) for char in (
+            b"\xe2\x80\xae", b"\xe2\x80\xad", b"\xe2\x81\xa6", b"\xe2\x81\xa7"))
+        if controls:
+            signals.append({"kind": "unicode-direction-obfuscation", "severity": "high", "count": controls})
+            peak = "high" if severity_rank[peak] < 3 else peak
     if re.search(r"\.(?:pdf|txt|jpg|png|doc)\.(?:exe|scr|js|sh|bat|cmd|ps1)$", lowered_name):
         signals.append({"kind": "deceptive-double-extension", "severity": "critical",
                         "name_sha256": hashlib.sha256(lowered_name.encode()).hexdigest()})
         peak = "critical"
-    active = Path(lowered_name).suffix in ACTIVE_SUFFIXES
+    active = suffix in ACTIVE_SUFFIXES
     if active:
-        signals.append({"kind": "active-content", "severity": "medium", "suffix": Path(lowered_name).suffix})
+        signals.append({"kind": "active-content", "severity": "medium", "suffix": suffix})
         if severity_rank[peak] < 2: peak = "medium"
     return {"engine": "smith-preflight/v3", "severity": peak, "hostile": peak in {"high", "critical"},
             "active_content": active, "signals": signals, "sample_bytes": len(sample),
@@ -202,11 +210,12 @@ def _library_connection() -> sqlite3.Connection | None:
     except sqlite3.Error: return None
 
 
-def _artifact_targeting(path: Path, aid: str, prior: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+def _artifact_targeting(path: Path, aid: str, prior: dict[str, dict[str, Any]],
+                        media_type: str = "") -> list[dict[str, Any]]:
     try:
         raw = path.read_bytes()[:1_048_576]
     except OSError: return []
-    report = classify_injected_content(raw, path.name); out = []
+    report = classify_injected_content(raw, path.name, media_type); out = []
     for signal in report["signals"]:
         kind, severity = signal["kind"], signal["severity"]
         if kind not in {"active-content"}:
@@ -298,7 +307,7 @@ def _library_rules(prior: dict[str, dict[str, Any]]) -> tuple[list[dict[str, Any
                     "Active or executable content has no digest-scoped security subject.",
                     [f"artifact:{aid}", f"digest:{expected}", f"disposition:{disposition}"], "critical", prior, artifacts=[aid]))
             if payload.get("media_type", "").startswith(("text/", "application/json", "application/xml")):
-                out.extend(_artifact_targeting(path, aid, prior))
+                out.extend(_artifact_targeting(path, aid, prior, payload.get("media_type", "")))
         for subject in subjects:
             if subject["state"] in {"suspected", "quarantined", "revoked", "prohibited"}:
                 severity = "critical" if subject["state"] in {"revoked", "prohibited"} else "high"

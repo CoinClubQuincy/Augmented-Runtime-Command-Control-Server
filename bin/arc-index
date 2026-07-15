@@ -7,10 +7,11 @@ v3 command registry and Library database directly; canonical data remains in tho
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, os.environ.get("ARC_SOURCE", str(Path.home() / "home-cloud/arc/spine-v3")))
 
 from arc_cli.library import LibraryStore  # noqa: E402
 from arc_cli.registry import Registry  # noqa: E402
