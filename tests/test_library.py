@@ -22,6 +22,7 @@ class LibraryTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.store = LibraryStore(str(Path(self.temp.name) / "library.sqlite3"))
         self.addCleanup(self.store.close)
+        self.assertEqual(0, self.store.path.stat().st_mode & 0o077)
         self.sequence = 0
 
     def context(self, operation="test", payload=None, scope=None):
