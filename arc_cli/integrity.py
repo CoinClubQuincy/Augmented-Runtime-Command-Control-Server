@@ -314,6 +314,16 @@ def _library_rules(prior: dict[str, dict[str, Any]]) -> tuple[list[dict[str, Any
             if payload.get("media_type", "").startswith(("text/", "application/json", "application/xml")):
                 out.extend(_artifact_targeting(path, aid, prior, payload.get("media_type", "")))
         for subject in subjects:
+            synthetic_revocation_drill = (
+                subject["state"] == "revoked"
+                and subject["profile"] == "synthetic-revocation-drill"
+                and str(subject["id"]).startswith("SEC-drill-")
+            )
+            if synthetic_revocation_drill:
+                # Recovery fixtures prove propagation and remain in canonical history, but they
+                # are not acquired artifacts or live hostile subjects.  Keep the exemption exact
+                # so every production revocation continues to fail closed in Smith's report.
+                continue
             if subject["state"] in {"suspected", "quarantined", "revoked", "prohibited"}:
                 severity = "critical" if subject["state"] in {"revoked", "prohibited"} else "high"
                 out.append(_finding(f"malware-state:{subject['id']}", "malware-or-supply-chain",
@@ -501,10 +511,23 @@ def investigate_findings(actor: str, signer: Any) -> dict[str, Any]:
             db = _library_connection()
             state = None
             if db:
-                row = db.execute("SELECT state,audit_tier FROM security_subjects WHERE id=?", (security_id,)).fetchone()
-                if row: state = {"state": row["state"], "tier": row["audit_tier"]}
+                row = db.execute(
+                    "SELECT state,audit_tier,profile FROM security_subjects WHERE id=?", (security_id,)
+                ).fetchone()
+                if row:
+                    state = {"state": row["state"], "tier": row["audit_tier"], "profile": row["profile"]}
                 db.close()
-            if state and state["state"] not in {"suspected", "quarantined", "revoked", "prohibited"}:
+            synthetic_revocation_drill = (
+                state
+                and state["state"] == "revoked"
+                and state["profile"] == "synthetic-revocation-drill"
+                and security_id.startswith("SEC-drill-")
+            )
+            if synthetic_revocation_drill:
+                resolve(item, "resolved", "synthetic recovery fixture completed its revocation-propagation drill",
+                        [f"security:{security_id}", "profile:synthetic-revocation-drill",
+                         "state:revoked", "production-subject:false"])
+            elif state and state["state"] not in {"suspected", "quarantined", "revoked", "prohibited"}:
                 resolve(item, "resolved", "digest-scoped reassessment removed the adverse state",
                         [f"security:{security_id}", f"state:{state['state']}", f"tier:{state['tier']}"])
     if resolutions:

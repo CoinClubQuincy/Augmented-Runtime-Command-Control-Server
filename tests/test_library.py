@@ -419,6 +419,22 @@ class LibraryTests(unittest.TestCase):
             findings, _ = _library_rules({})
         self.assertFalse(any(item["violation_type"] == "unreconciled-claim-conflict" for item in findings))
 
+    def test_smith_preserves_recovery_revocations_without_reporting_live_malware(self):
+        security_id = "SEC-drill-base-regression"
+        artifact_digest = "sha256:" + hashlib.sha256(b"recovery-fixture").hexdigest()
+        self.store.intake_security(
+            security_id, artifact_digest, artifact_digest,
+            self.context("security.intake", artifact_digest),
+            profile="synthetic-revocation-drill",
+        )
+        self.store.revoke(
+            security_id, self.context("security.revoke", security_id),
+            "synthetic disaster-recovery propagation drill",
+        )
+        with patch("arc_cli.integrity.LIBRARY", self.store.path):
+            findings, _ = _library_rules({})
+        self.assertFalse(any(item["id"] == f"malware-state:{security_id}" for item in findings))
+
     def test_smith_quarantines_hostile_ingestion_and_files_security_subject(self):
         manager = AcquisitionManager(self.store, Path(self.temp.name) / "vault")
         policy = {"name": "hostile fixture", "source_type": "test", "authority": "fixture",
