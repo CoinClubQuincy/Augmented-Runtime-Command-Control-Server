@@ -5,12 +5,16 @@ same registry, dispatcher, policy engine, transactional ledger, and provider gra
 implementation follows the live-system [audit](docs/SYSTEM-AUDIT.md), frozen
 [architecture](docs/CLI-ARCHITECTURE.md), and explicit [reconciliation ledger](docs/RECONCILIATION.md).
 
-Current local coverage: 691 commands across 54 whole-box computational surface classes and
+Current local coverage: 696 commands across 54 whole-box computational surface classes and
 all 18 audited server subsystems: 597 operational, 50 experimental behind full policy gates,
 and 44 explicitly planned. The live asset audit covers 66 managed Arc/Junior executables,
 seven filesystem roots, two repositories with 22 package manifests, six endpoint profiles,
 all systemd unit classes, and Docker/LXD/Podman/Kubernetes/libvirt/model-runtime objects.
 Planned commands stay visible but fail closed rather than pretending to execute.
+
+The staged v3 Library includes a continuously scheduled, fail-closed acquisition worker.
+See [Library of Alexandria](docs/LIBRARY-OF-ALEXANDRIA.md) for source registration, queueing,
+quarantine, scanning, content-addressed storage, and user-systemd deployment contracts.
 
 ```bash
 bin/arc context

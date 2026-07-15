@@ -719,7 +719,7 @@ def builtin(name: str, reg: Registry, args: list[str], store: StateStore | None 
             name.startswith("assertion.") or name.startswith("capability.") or
             name.startswith("decision.") or
             (name.startswith("security.") and name != "security.confrontations") or
-            name.startswith("storage.") or name.startswith("learning.") or
+            name.startswith("storage.") or name.startswith("acquisition.") or name.startswith("learning.") or
             name.startswith("work.generate.") or name == "pack.activate"):
         # Library mutations still pass the outer ARC request/policy/seat/approval/lock gate;
         # the v3 store adds its own expected-revision, idempotency, fencing and signed receipt.

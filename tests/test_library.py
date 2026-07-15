@@ -14,6 +14,7 @@ from arc_cli.library import (
     RevisionConflict,
     effective_confidence,
 )
+from arc_cli.acquisition import AcquisitionManager
 
 
 class LibraryTests(unittest.TestCase):
@@ -182,6 +183,63 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual([], result["started_services"])
         self.assertFalse(result["silent_substitution"])
         self.assertEqual("degraded", result["state"])
+
+    def test_acquisition_is_allowlisted_bounded_asserted_and_content_addressed(self):
+        manager = AcquisitionManager(self.store, Path(self.temp.name) / "vault")
+        policy = {
+            "name": "IANA fixture", "source_type": "standards-authority",
+            "authority": "IANA", "allowed_hosts": ["www.iana.org"],
+            "license": "publicly redistributable fixture", "category": "knowledge",
+            "max_object_bytes": 4096,
+        }
+        manager.register_source("SRC-iana", policy, self.context("acquisition.source.register", policy))
+        job = {"url": "https://www.iana.org/domains/reserved", "max_bytes": 4096}
+        manager.enqueue("ACQ-iana", "SRC-iana", job, self.context("acquisition.enqueue", job))
+        outcome = {
+            "ok": True, "digest": "sha256:" + hashlib.sha256(b"fixture").hexdigest(),
+            "bytes": 7, "path": str(Path(self.temp.name) / "vault" / "objects" / "fixture"),
+            "media_type": "text/plain", "executable": False, "disposition": "vaulted",
+            "network": {"host": "www.iana.org", "addresses": ["192.0.43.8"]},
+            "final_url": job["url"], "scan": {"engine": "test", "exit": 0},
+        }
+        with patch.object(manager, "_download", return_value=outcome):
+            receipt = manager.run_one(self.context("acquisition.run", "ACQ-iana"))
+        self.assertEqual("vaulted", receipt["data"]["disposition"])
+        artifact = self.store.entity(receipt["data"]["artifact_id"])
+        self.assertEqual(outcome["digest"], artifact["payload"]["content_digest"])
+        assertions = self.store.assertions(artifact["id"])
+        self.assertEqual("unknown", assertions[0]["verification_state"])
+        self.assertEqual(1, self.store.db.execute("SELECT COUNT(*) FROM acquisition_receipts").fetchone()[0])
+
+    def test_executable_acquisition_stays_inert_and_enters_audit_queue(self):
+        manager = AcquisitionManager(self.store, Path(self.temp.name) / "vault")
+        policy = {"name": "packages", "source_type": "package-registry", "authority": "upstream",
+                  "allowed_hosts": ["packages.example.org"], "license": "MIT", "category": "packages",
+                  "max_object_bytes": 4096}
+        manager.register_source("SRC-packages", policy, self.context("acquisition.source.register", policy))
+        job = {"url": "https://packages.example.org/tool.bin", "max_bytes": 4096}
+        manager.enqueue("ACQ-tool", "SRC-packages", job, self.context("acquisition.enqueue", job))
+        outcome = {"ok": True, "digest": "sha256:" + hashlib.sha256(b"ELF").hexdigest(), "bytes": 3,
+                   "path": str(Path(self.temp.name) / "vault" / "quarantine" / "tool"),
+                   "media_type": "application/x-executable", "executable": True,
+                   "disposition": "audit_staged", "network": {"host": "packages.example.org"},
+                   "final_url": job["url"], "scan": {"engine": "test", "exit": 0}}
+        with patch.object(manager, "_download", return_value=outcome):
+            receipt = manager.run_one(self.context("acquisition.run", "ACQ-tool"))
+        self.assertIsNotNone(receipt["data"]["security_id"])
+        self.assertEqual("awaiting_audit", self.store.db.execute(
+            "SELECT state FROM security_subjects WHERE id=?", (receipt["data"]["security_id"],)).fetchone()[0])
+        self.assertEqual("quarantined", self.store.entity(receipt["data"]["artifact_id"])["lifecycle"])
+
+    def test_restricted_source_is_metadata_only(self):
+        manager = AcquisitionManager(self.store, Path(self.temp.name) / "vault")
+        policy = {"name": "restricted", "source_type": "catalog", "authority": "publisher",
+                  "allowed_hosts": ["example.org"], "license": "restricted", "category": "knowledge",
+                  "restricted": True}
+        manager.register_source("SRC-restricted", policy, self.context("acquisition.source.register", policy))
+        with self.assertRaises(PermissionError):
+            manager.enqueue("ACQ-blocked", "SRC-restricted", {"url": "https://example.org/file"},
+                            self.context("acquisition.enqueue", "blocked"))
 
 
 if __name__ == "__main__":

@@ -212,10 +212,26 @@ class LibraryStore:
         CREATE TABLE IF NOT EXISTS deletion_requests(
           id TEXT PRIMARY KEY,subject_id TEXT NOT NULL,mode TEXT NOT NULL,status TEXT NOT NULL,
           legal_hold INTEGER NOT NULL,evidence_json TEXT NOT NULL,revision INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS acquisition_sources(
+          id TEXT PRIMARY KEY,payload_json TEXT NOT NULL,enabled INTEGER NOT NULL,
+          last_polled_at TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,revision INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS acquisition_jobs(
+          id TEXT PRIMARY KEY,source_id TEXT NOT NULL,url TEXT NOT NULL,expected_digest TEXT,
+          category TEXT NOT NULL,max_bytes INTEGER NOT NULL,media_type TEXT,license TEXT NOT NULL,
+          state TEXT NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,not_before TEXT,
+          artifact_id TEXT,content_digest TEXT,bytes INTEGER,disposition TEXT,error TEXT,
+          created_at TEXT NOT NULL,updated_at TEXT NOT NULL,revision INTEGER NOT NULL,
+          UNIQUE(source_id,url,expected_digest));
+        CREATE INDEX IF NOT EXISTS acquisition_job_state_idx ON acquisition_jobs(state,not_before,created_at);
+        CREATE TABLE IF NOT EXISTS acquisition_receipts(
+          id TEXT PRIMARY KEY,job_id TEXT NOT NULL,state TEXT NOT NULL,receipt_json TEXT NOT NULL,
+          created_at TEXT NOT NULL,revision INTEGER NOT NULL);
         CREATE TRIGGER IF NOT EXISTS events_no_update BEFORE UPDATE ON events BEGIN SELECT RAISE(ABORT,'events are immutable'); END;
         CREATE TRIGGER IF NOT EXISTS events_no_delete BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT,'events are immutable'); END;
         CREATE TRIGGER IF NOT EXISTS assertions_no_update BEFORE UPDATE ON assertions BEGIN SELECT RAISE(ABORT,'assertions are immutable'); END;
         CREATE TRIGGER IF NOT EXISTS assertions_no_delete BEFORE DELETE ON assertions BEGIN SELECT RAISE(ABORT,'assertions are immutable'); END;
+        CREATE TRIGGER IF NOT EXISTS acquisition_receipts_no_update BEFORE UPDATE ON acquisition_receipts BEGIN SELECT RAISE(ABORT,'acquisition receipts are immutable'); END;
+        CREATE TRIGGER IF NOT EXISTS acquisition_receipts_no_delete BEFORE DELETE ON acquisition_receipts BEGIN SELECT RAISE(ABORT,'acquisition receipts are immutable'); END;
         """)
         self.db.commit()
 
@@ -864,6 +880,8 @@ def library_builtin(operation: str, args: list[str], actor: str,
                     registry_fingerprint: str) -> dict[str, Any]:
     """Dispatcher adapter. Complex intake accepts bounded JSON objects, never evaluated code."""
     with LibraryStore() as store:
+        from .acquisition import AcquisitionManager
+        acquisition = AcquisitionManager(store)
         if operation in {"library.status", "library.inventory"}: return store.inventory()
         if operation == "library.verify": return store.verify_chain()
         if operation == "library.entropy": return store.entropy()
@@ -872,6 +890,8 @@ def library_builtin(operation: str, args: list[str], actor: str,
             return {"history": store.event_history(int(args[0]) if args and args[0].isdigit() else 100)}
         if operation == "security.posture": return store.security_posture()
         if operation == "storage.status": return store.storage_status()
+        if operation == "acquisition.source.list": return acquisition.sources()
+        if operation == "acquisition.status": return acquisition.status()
         if operation == "entity.search" or operation.startswith("entity.search."):
             entity_type = operation.split(".", 2)[2] if operation.count(".") == 2 else (args[0] if args else None)
             query_args = args if operation.count(".") == 2 else args[1:]
@@ -893,6 +913,14 @@ def library_builtin(operation: str, args: list[str], actor: str,
         if operation == "decision.compare": return store.compare_decision(args[0], registry_fingerprint)
         if operation == "library.resolve": return store.resolve(args[0], registry_fingerprint=registry_fingerprint)
         context, values = mutation_options(args, store.revision, actor, operation)
+        if operation == "acquisition.source.register":
+            if len(values) != 2: raise ValueError("usage: library source register SRC-ID '<JSON>'")
+            return acquisition.register_source(values[0], json.loads(values[1]), context)
+        if operation == "acquisition.enqueue":
+            if len(values) != 3: raise ValueError("usage: library acquisition enqueue ACQ-ID SRC-ID '<JSON>'")
+            return acquisition.enqueue(values[0], values[1], json.loads(values[2]), context)
+        if operation == "acquisition.run":
+            return acquisition.run_one(context)
         if operation == "entity.put" or operation.startswith("entity.put."):
             typed = operation.split(".", 2)[2] if operation.count(".") == 2 else None
             if typed:

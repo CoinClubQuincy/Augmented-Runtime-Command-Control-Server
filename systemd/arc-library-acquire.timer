@@ -1,0 +1,12 @@
+[Unit]
+Description=Continuously drain the ARC Library acquisition queue
+
+[Timer]
+OnBootSec=2m
+OnUnitActiveSec=10m
+RandomizedDelaySec=2m
+Persistent=true
+Unit=arc-library-acquire.service
+
+[Install]
+WantedBy=timers.target

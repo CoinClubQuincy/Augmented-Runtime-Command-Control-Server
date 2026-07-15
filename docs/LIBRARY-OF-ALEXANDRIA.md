@@ -99,3 +99,30 @@ arc-index library capability "offline"
 Runtime paths remain `/home/q/home-cloud/arc` for code and `/srv/home-cloud/arc` for mutable
 state. The content vault remains `/mnt/hdd/arc-library`; quarantine and vault mount controls
 must be provisioned by the host deployment layer before payload acquisition is enabled.
+
+## Continuous acquisition
+
+The v3 acquisition worker is queue-driven and fail-closed. A source registration fixes the
+exact HTTPS host allowlist, asserted authority and license, storage category, object ceiling,
+and restricted-content policy. A queued object is resolved only to public IP addresses,
+downloaded with redirect and byte limits into quarantine, SHA-256 identified, scanned, and
+then either atomically placed in `objects/sha256/aa/bb/<digest>` or retained inert for deeper
+executable audit. Retrieval claims are immutable assertions with signed receipts. Restricted
+sources remain metadata-only, and automatic acquisition stops at 90% of the 1 TB budget.
+
+```bash
+arc library source register SRC-example \
+  '{"name":"Example","source_type":"publisher","authority":"publisher",\
+    "allowed_hosts":["downloads.example.org"],"license":"CC-BY-4.0",\
+    "category":"knowledge","max_object_bytes":100000000}' \
+  --idempotency source-example
+
+arc library acquisition enqueue ACQ-example SRC-example \
+  '{"url":"https://downloads.example.org/object.txt","max_bytes":100000000}' \
+  --idempotency queue-example
+arc library acquisition status
+```
+
+`arc-library-acquire.timer` drains up to four objects every ten minutes. The service starts
+no content-serving daemon and never promotes executable content. Its systemd unit is usable
+as a user unit while the public v2 dispatcher remains unchanged.
