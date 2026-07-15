@@ -1,0 +1,12 @@
+[Unit]
+Description=Continuously qualify newly acquired inert ARC artifacts
+
+[Timer]
+OnBootSec=15min
+OnUnitInactiveSec=30min
+RandomizedDelaySec=5min
+Persistent=true
+Unit=arc-library-qualify.service
+
+[Install]
+WantedBy=timers.target

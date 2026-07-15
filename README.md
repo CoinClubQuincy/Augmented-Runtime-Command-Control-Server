@@ -5,7 +5,7 @@ same registry, dispatcher, policy engine, transactional ledger, and provider gra
 implementation follows the live-system [audit](docs/SYSTEM-AUDIT.md), frozen
 [architecture](docs/CLI-ARCHITECTURE.md), and explicit [reconciliation ledger](docs/RECONCILIATION.md).
 
-Current local coverage: 702 commands across 54 whole-box computational surface classes and
+Current local coverage: 705 commands across 54 whole-box computational surface classes and
 all 18 audited server subsystems: 597 operational, 50 experimental behind full policy gates,
 and 44 explicitly planned. The live asset audit covers 66 managed Arc/Junior executables,
 seven filesystem roots, two repositories with 22 package manifests, six endpoint profiles,
@@ -18,8 +18,8 @@ quarantine, scanning, content-addressed storage, and user-systemd deployment con
 Smith, the existing independent Integrity Engine, now continuously inspects Library claims,
 payloads, security subjects, sessions, and confrontation evidence for hallucination,
 malware, spam/campaign behavior, and targeted agent injection.
-The governed catalog seed covers packages, models, datasets, source releases, security
-advisories, standards, and official documentation. Mixed-license catalogs remain
+The 19 governed live catalogs cover curated package payloads, models, datasets, source
+releases, security advisories, standards, and official documentation. Mixed-license catalogs remain
 assertion-only; licensed archives enter mandatory security audit. Quarantine is a persistent
 host `noexec,nosuid,nodev` mount, and Captain verifies exporter drift through a digest-only
 root-mediated fingerprint.
@@ -106,5 +106,5 @@ Whole-server coverage and the transfer sequence are documented in
 
 The canonical `/usr/local/bin/arc-spine` runs v3 through `/home/q/home-cloud/arc/bin/arc-v3`.
 The frozen v2 rollback link is `/usr/local/bin/arc-spine.v2-rollback-20260715`; its 579-command
-validation and the restored 702-command v3 validation are both part of the deployment receipt.
+validation and the restored 705-command v3 validation are both part of the deployment receipt.
 The public `jr` remains untouched until its independent parity and rollback gates pass.

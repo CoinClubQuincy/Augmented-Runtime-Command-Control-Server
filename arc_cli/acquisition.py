@@ -106,6 +106,105 @@ DEFAULT_CATALOGS: dict[str, dict[str, Any]] = {
         "max_object_bytes": 100_000_000, "force_security_audit": True,
         "poll_interval_seconds": 86400,
     },
+    "SRC-datagov": {
+        "name": "Data.gov recently modified datasets", "source_type": "dataset-registry",
+        "authority": "U.S. General Services Administration", "allowed_hosts": ["api.gsa.gov"],
+        "license": "mixed-upstream; metadata-only", "category": "knowledge", "restricted": True,
+        "acquisition_mode": "metadata_only", "reference_url": "https://api.gsa.gov/technology/datagov/v4/",
+        "credential_policy": "X-Api-Key required; DEMO_KEY prohibited for unattended production polling",
+        "state": "credential_required", "max_object_bytes": 5_000_000, "poll_interval_seconds": 21600,
+    },
+    "SRC-iana-protocols": {
+        "name": "IANA protocol numbers registry", "source_type": "standards-authority",
+        "authority": "Internet Assigned Numbers Authority", "allowed_hosts": ["www.iana.org"],
+        "license": "IANA registry data; ICANN terms", "category": "knowledge", "restricted": False,
+        "feed_url": "https://www.iana.org/assignments/protocol-numbers/protocol-numbers-1.csv",
+        "feed_format": "direct-object", "feed_media_type": "text/csv", "item_media_type": "text/csv",
+        "max_items_per_poll": 1, "max_feed_bytes": 5_000_000, "max_object_bytes": 5_000_000,
+        "poll_interval_seconds": 86400,
+    },
+    "SRC-spdx-license-list": {
+        "name": "SPDX license list", "source_type": "standards-authority",
+        "authority": "SPDX Workgroup", "allowed_hosts": ["spdx.org"],
+        "license": "CC0-1.0", "category": "knowledge", "restricted": False,
+        "feed_url": "https://spdx.org/licenses/licenses.json", "feed_format": "direct-object",
+        "feed_media_type": "application/json", "item_media_type": "application/json",
+        "max_items_per_poll": 1, "max_feed_bytes": 5_000_000, "max_object_bytes": 5_000_000,
+        "poll_interval_seconds": 86400,
+    },
+    "SRC-unicode-ucd": {
+        "name": "Unicode Character Database", "source_type": "standards-authority",
+        "authority": "Unicode Consortium", "allowed_hosts": ["www.unicode.org"],
+        "license": "Unicode-3.0", "category": "knowledge", "restricted": False,
+        "feed_url": "https://www.unicode.org/Public/zipped/latest/UCD.zip", "feed_format": "direct-object",
+        "feed_media_type": "application/zip", "item_media_type": "application/zip",
+        "max_items_per_poll": 1, "max_feed_bytes": 25_000_000, "max_object_bytes": 25_000_000,
+        "force_security_audit": True, "poll_interval_seconds": 604800,
+    },
+    "SRC-mitre-cwe": {
+        "name": "MITRE CWE latest catalog", "source_type": "security-standard",
+        "authority": "The MITRE Corporation", "allowed_hosts": ["cwe.mitre.org"],
+        "license": "CWE Terms of Use", "category": "knowledge", "restricted": False,
+        "feed_url": "https://cwe.mitre.org/data/xml/cwec_latest.xml.zip", "feed_format": "direct-object",
+        "feed_media_type": "application/zip", "item_media_type": "application/zip",
+        "max_items_per_poll": 1, "max_feed_bytes": 20_000_000, "max_object_bytes": 20_000_000,
+        "force_security_audit": True, "poll_interval_seconds": 86400,
+    },
+    "SRC-sklearn-iris": {
+        "name": "scikit-learn Iris dataset", "source_type": "curated-dataset",
+        "authority": "scikit-learn maintainers", "allowed_hosts": ["raw.githubusercontent.com"],
+        "license": "BSD-3-Clause", "category": "domain", "restricted": False,
+        "feed_url": "https://raw.githubusercontent.com/scikit-learn/scikit-learn/main/sklearn/datasets/data/iris.csv",
+        "feed_format": "direct-object", "feed_media_type": "text/csv", "item_media_type": "text/csv",
+        "max_items_per_poll": 1, "max_feed_bytes": 1_000_000, "max_object_bytes": 1_000_000,
+        "poll_interval_seconds": 604800,
+    },
+    "SRC-onnx-mnist": {
+        "name": "ONNX MNIST model", "source_type": "curated-model",
+        "authority": "ONNX model zoo maintainers", "allowed_hosts": ["media.githubusercontent.com"],
+        "license": "Apache-2.0", "category": "domain", "restricted": False,
+        "feed_url": "https://media.githubusercontent.com/media/onnx/models/main/validated/vision/classification/mnist/model/mnist-12.onnx",
+        "feed_format": "direct-object", "feed_media_type": "application/octet-stream",
+        "item_media_type": "application/octet-stream", "max_items_per_poll": 1,
+        "max_feed_bytes": 50_000_000, "max_object_bytes": 50_000_000,
+        "force_security_audit": True, "poll_interval_seconds": 604800,
+    },
+    "SRC-pypi-requests": {
+        "name": "PyPI requests curated distributions", "source_type": "package-registry",
+        "authority": "Python Packaging Authority and requests maintainers",
+        "allowed_hosts": ["pypi.org", "files.pythonhosted.org"], "license": "Apache-2.0",
+        "approved_licenses": ["Apache-2.0"], "project": "requests", "category": "packages",
+        "restricted": False, "feed_url": "https://pypi.org/pypi/requests/json",
+        "feed_format": "pypi-project-json", "max_items_per_poll": 2, "max_feed_bytes": 10_000_000,
+        "max_object_bytes": 25_000_000, "force_security_audit": True, "poll_interval_seconds": 21600,
+    },
+    "SRC-pypi-pip": {
+        "name": "PyPI pip curated distributions", "source_type": "package-registry",
+        "authority": "Python Packaging Authority and pip maintainers",
+        "allowed_hosts": ["pypi.org", "files.pythonhosted.org"], "license": "MIT",
+        "approved_licenses": ["MIT"], "project": "pip", "category": "packages", "restricted": False,
+        "feed_url": "https://pypi.org/pypi/pip/json", "feed_format": "pypi-project-json",
+        "max_items_per_poll": 2, "max_feed_bytes": 10_000_000, "max_object_bytes": 50_000_000,
+        "force_security_audit": True, "poll_interval_seconds": 21600,
+    },
+    "SRC-pypi-packaging": {
+        "name": "PyPI packaging curated distributions", "source_type": "package-registry",
+        "authority": "Python Packaging Authority and packaging maintainers",
+        "allowed_hosts": ["pypi.org", "files.pythonhosted.org"], "license": "Apache-2.0 OR BSD-2-Clause",
+        "approved_licenses": ["Apache-2.0 OR BSD-2-Clause"], "project": "packaging",
+        "category": "packages", "restricted": False, "feed_url": "https://pypi.org/pypi/packaging/json",
+        "feed_format": "pypi-project-json", "max_items_per_poll": 2, "max_feed_bytes": 10_000_000,
+        "max_object_bytes": 25_000_000, "force_security_audit": True, "poll_interval_seconds": 21600,
+    },
+    "SRC-pypi-wheel": {
+        "name": "PyPI wheel curated distributions", "source_type": "package-registry",
+        "authority": "Python Packaging Authority and wheel maintainers",
+        "allowed_hosts": ["pypi.org", "files.pythonhosted.org"], "license": "MIT",
+        "approved_licenses": ["MIT"], "project": "wheel", "category": "packages", "restricted": False,
+        "feed_url": "https://pypi.org/pypi/wheel/json", "feed_format": "pypi-project-json",
+        "max_items_per_poll": 2, "max_feed_bytes": 10_000_000, "max_object_bytes": 25_000_000,
+        "force_security_audit": True, "poll_interval_seconds": 21600,
+    },
 }
 
 
@@ -206,7 +305,8 @@ class AcquisitionManager:
         if normalized.get("feed_url"):
             normalized["feed_format"] = normalized.get("feed_format", "rss")
             if normalized["feed_format"] not in {
-                "rss", "atom", "rfc-editor-rss", "github-release-atom", "json-list", "direct-object"
+                "rss", "atom", "rfc-editor-rss", "github-release-atom", "json-list", "direct-object",
+                "pypi-project-json"
             }:
                 raise ValueError("unsupported governed feed_format")
             if normalized["feed_format"] == "json-list" and normalized.get("json_kind") not in {
@@ -217,6 +317,12 @@ class AcquisitionManager:
                 r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", str(normalized.get("github_repository", ""))
             ):
                 raise ValueError("github-release-atom requires an exact owner/repository")
+            if normalized["feed_format"] == "pypi-project-json":
+                if not re.fullmatch(r"[A-Za-z0-9_.-]+", str(normalized.get("project", ""))):
+                    raise ValueError("pypi-project-json requires an exact project")
+                licenses = normalized.get("approved_licenses", [])
+                if not isinstance(licenses, list) or not licenses or len(licenses) > 10:
+                    raise ValueError("pypi-project-json requires a bounded approved_licenses list")
             normalized["max_items_per_poll"] = max(1, min(500, int(normalized.get("max_items_per_poll", 100))))
             feed_cap = 100_000_000 if normalized["feed_format"] == "direct-object" else 5_000_000
             normalized["max_feed_bytes"] = max(1024, min(feed_cap, int(normalized.get("max_feed_bytes", 1_000_000))))
@@ -358,6 +464,34 @@ class AcquisitionManager:
                                  "published": str(entry.get("metadata_modified") or "")[:100],
                                  "metadata": entry})
             return rows[:int(policy["max_items_per_poll"])]
+        if feed_format == "pypi-project-json":
+            document = json.loads(raw)
+            if not isinstance(document, dict) or not isinstance(document.get("info"), dict):
+                raise ValueError("PyPI project document is malformed")
+            info = document["info"]
+            project = str(policy["project"])
+            if str(info.get("name", "")).lower().replace("_", "-") != project.lower().replace("_", "-"):
+                raise PermissionError("PyPI project identity differs from source policy")
+            asserted_license = str(info.get("license_expression") or info.get("license") or "").strip()
+            approved = {str(item).strip() for item in policy["approved_licenses"]}
+            license_ok = asserted_license in approved
+            rows = []
+            for entry in document.get("urls", []):
+                if not isinstance(entry, dict) or entry.get("packagetype") not in {"bdist_wheel", "sdist"}:
+                    continue
+                url = str(entry.get("url", "")); sha = str((entry.get("digests") or {}).get("sha256", ""))
+                filename = str(entry.get("filename", ""))[:500]
+                if not url or not re.fullmatch(r"[0-9a-f]{64}", sha) or not filename:
+                    continue
+                rows.append({"title": filename, "url": url,
+                             "key": project + ":" + str(info.get("version", "")) + ":" + sha,
+                             "published": str(entry.get("upload_time_iso_8601") or "")[:100],
+                             "expected_digest": "sha256:" + sha,
+                             "media_type": "application/zip" if filename.endswith(".whl") else "application/gzip",
+                             "policy_hold": None if license_ok else "license-metadata-not-approved",
+                             "metadata": {"project": project, "version": info.get("version"),
+                                          "license_assertion": asserted_license, "packagetype": entry.get("packagetype")}})
+            return rows[:int(policy["max_items_per_poll"])]
         upper = raw[:4096].upper()
         if b"<!DOCTYPE" in upper or b"<!ENTITY" in upper:
             raise PermissionError("feed contains prohibited XML declarations")
@@ -391,6 +525,9 @@ class AcquisitionManager:
         reviewed = []
         for item in items:
             url = item["url"]
+            if item.get("policy_hold"):
+                reviewed.append({**item, "state": "held", "risk": {"hostile": False, "severity": "high",
+                    "signals": [{"kind": item["policy_hold"], "severity": "high"}]}}); continue
             if policy["feed_format"] == "rfc-editor-rss":
                 match = re.fullmatch(r"https://www\.rfc-editor\.org/info/rfc([0-9]+)/?", url)
                 if not match:

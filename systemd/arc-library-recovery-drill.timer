@@ -1,0 +1,11 @@
+[Unit]
+Description=Weekly ARC Alexandria recovery and containment drill
+
+[Timer]
+OnCalendar=Sun *-*-* 03:30:00
+Persistent=true
+RandomizedDelaySec=30min
+Unit=arc-library-recovery-drill.service
+
+[Install]
+WantedBy=timers.target

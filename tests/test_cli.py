@@ -85,6 +85,7 @@ class CliTests(unittest.TestCase):
     def run_cli(self, surface, argv, *, verbose=False):
         out, err = StringIO(), StringIO()
         env = {"ARC_CLI_EVENTS": self.temp.name + "/events.jsonl",
+               "ARC_CONFRONT_LOG": self.temp.name + "/confrontations.jsonl",
                "ARC_CLI_STATE": self.temp.name + "/state.sqlite3",
                "ARC_SESSION_DIR": self.temp.name + "/sessions",
                "ARC_ACTOR_ROSTER": self.roster_path,

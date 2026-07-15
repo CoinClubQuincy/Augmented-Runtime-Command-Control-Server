@@ -1,0 +1,32 @@
+[Unit]
+Description=ARC Alexandria non-destructive backup, restore, revocation, and quarantine drill
+After=local-fs.target
+ConditionPathExists=/srv/home-cloud/arc/library/library.sqlite3
+
+[Service]
+Type=oneshot
+User=q
+Group=q
+ExecStart=/home/q/home-cloud/arc/bin/arc-library-recovery-drill-v3
+Environment=HOME=/home/q
+Environment=ARC_SOURCE=/home/q/home-cloud/arc/spine-v3
+Environment=ARC_LIBRARY_STATE=/srv/home-cloud/arc/library/library.sqlite3
+Environment=ARC_LIBRARY_VAULT=/mnt/hdd/arc-library
+NoNewPrivileges=true
+PrivateNetwork=true
+PrivateDevices=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX
+LockPersonality=true
+MemoryMax=2G
+TasksMax=64
+TimeoutStartSec=20min
+ReadOnlyPaths=/home/q/home-cloud/arc
+ReadWritePaths=/srv/home-cloud/arc /mnt/hdd/arc-library
+NoExecPaths=/mnt/hdd/arc-library
+UMask=0077

@@ -37,7 +37,14 @@ def main() -> int:
                      "--lock-scope", "library:source:" + source_id])
         run = subprocess.run(argv, text=True, capture_output=True)
         if run.returncode:
-            sys.stderr.write(run.stderr or run.stdout); return run.returncode
+            # A single unavailable or malformed upstream must not starve unrelated
+            # catalogs or the already-governed acquisition queue.  Preserve the
+            # failure as cycle evidence and continue; the source remains eligible
+            # for its next bounded poll and no assertion is fabricated.
+            polls.append({"source_id": source_id, "state": "poll_failed",
+                          "returncode": run.returncode,
+                          "error": (run.stderr or run.stdout)[-2000:]})
+            continue
         doc = json.loads(run.stdout); polls.append(doc.get("data", {}).get("data", doc.get("data", {})))
     for index in range(batch):
         with LibraryStore() as store:

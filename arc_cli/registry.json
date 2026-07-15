@@ -12630,6 +12630,21 @@
       "arg_policy": {"min": 1, "max": 30, "allow_options": true}
     },
     {
+      "id": "library.foundation.seed.v3",
+      "path": "library foundation seed",
+      "summary": "Populate the canonical Objective to Artifact capability graph foundation",
+      "domain": "library",
+      "provider": "builtin",
+      "operation": "library.foundation.seed",
+      "effect": "record",
+      "s_level": "S0",
+      "maturity": "operational",
+      "surfaces": ["arc"],
+      "seats": ["command", "pilot", "worker"],
+      "evidence": "signed-library-receipt",
+      "arg_policy": {"min": 1, "max": 20, "allow_options": true}
+    },
+    {
       "id": "library.acquisition.run.v3",
       "path": "library acquisition run",
       "summary": "Claim and process one bounded acquisition through quarantine and audit",
@@ -13632,6 +13647,36 @@
         "max": 30,
         "allow_options": true
       }
+    },
+    {
+      "id": "security.bind.v3",
+      "path": "security bind",
+      "summary": "Bind an exact security subject to a governed implementation without changing trust",
+      "domain": "security",
+      "provider": "builtin",
+      "operation": "security.bind",
+      "effect": "record",
+      "s_level": "S0",
+      "maturity": "operational",
+      "surfaces": ["arc"],
+      "seats": ["command", "pilot", "worker"],
+      "evidence": "signed-library-receipt",
+      "arg_policy": {"min": 1, "max": 30, "allow_options": true}
+    },
+    {
+      "id": "security.investigate.v3",
+      "path": "security investigate",
+      "summary": "Governed Smith investigation and signed reconciliation of supported findings",
+      "domain": "security",
+      "provider": "builtin",
+      "operation": "security.investigate",
+      "effect": "record",
+      "s_level": "S0",
+      "maturity": "operational",
+      "surfaces": ["arc"],
+      "seats": ["command", "pilot", "worker"],
+      "evidence": "signed-library-receipt",
+      "arg_policy": {"min": 1, "max": 20, "allow_options": true}
     },
     {
       "id": "security.sandbox.v3",

@@ -1,7 +1,9 @@
 import datetime as dt
 import hashlib
+import io
 import json
 import os
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -14,8 +16,10 @@ from arc_cli.library import (
     RevisionConflict,
     effective_confidence,
 )
-from arc_cli.acquisition import AcquisitionManager
-from arc_cli.integrity import _finding, _library_rules, classify_injected_content
+from arc_cli.acquisition import AcquisitionManager, DEFAULT_CATALOGS
+from arc_cli.integrity import _boundary_rules, _finding, _library_rules, classify_injected_content
+from arc_cli.qualification import _archive_members, _safe_link, assess_queue
+from arc_cli.population import seed_foundation
 
 
 class LibraryTests(unittest.TestCase):
@@ -108,7 +112,7 @@ class LibraryTests(unittest.TestCase):
         d1 = "sha256:" + hashlib.sha256(b"v1").hexdigest()
         d2 = "sha256:" + hashlib.sha256(b"v2").hexdigest()
         self.store.intake_security("SEC-v1", d1, "deps:one", self.context("security.intake", d1))
-        self.store.assess_security("SEC-v1", 3, [{"sandbox": "passed"}], [],
+        self.store.assess_security("SEC-v1", 3, [{"kind": "sandbox-observation", "sandbox": "passed"}], [],
                                    self.context("security.tier3", d1))
         self.store.promote_security("SEC-v1", "qualified", self.context("security.promote", d1))
         self.store.intake_security("SEC-v2", d2, "deps:two", self.context("security.intake", d2))
@@ -120,6 +124,46 @@ class LibraryTests(unittest.TestCase):
         receipt = self.store.revoke("SEC-v1", self.context("security.revoke", "SEC-v1"), "compromised key")
         self.assertEqual(["SEC-v1", "SEC-v2"], receipt["data"]["affected_closure"])
         self.assertEqual(0, self.store.security_posture()["eligible"])
+        self.assertEqual({"complete": 2}, self.store.security_posture()["audit_queue"])
+
+    def test_security_assessment_requires_tier_specific_evidence_and_preserves_resolution(self):
+        artifact = "sha256:" + hashlib.sha256(b"reviewed").hexdigest()
+        self.store.intake_security("SEC-reviewed", artifact, "deps:none",
+                                   self.context("security.intake", artifact))
+        with self.assertRaises(ValueError):
+            self.store.assess_security("SEC-reviewed", 3, [{"sandbox": "claimed"}], [],
+                                       self.context("security.tier3", "bad-evidence"))
+        self.store.assess_security("SEC-reviewed", 2, [{"kind": "static-analysis", "result": "observed"}],
+                                   [{"kind": "bidi", "severity": "high"}],
+                                   self.context("security.tier2", "finding"))
+        with self.assertRaises(PermissionError):
+            self.store.promote_security("SEC-reviewed", "qualified",
+                                        self.context("security.promote", "blocked"))
+        self.store.assess_security("SEC-reviewed", 2, [{"kind": "static-analysis", "result": "reassessed"}],
+                                   [{"kind": "archive-aware-review", "severity": "info", "status": "resolved",
+                                     "resolves_kind": "bidi", "evidence_digest": "sha256:review"}],
+                                   self.context("security.tier2", "resolved"))
+        self.store.assess_security("SEC-reviewed", 3, [{"kind": "sandbox-observation", "result": "passed"}], [],
+                                   self.context("security.tier3", "sandbox"))
+        self.store.promote_security("SEC-reviewed", "qualified",
+                                    self.context("security.promote", "qualified"))
+        row = self.store.db.execute("SELECT state,findings_json FROM security_subjects WHERE id='SEC-reviewed'").fetchone()
+        self.assertEqual("security_qualified", row["state"])
+        findings = json.loads(row["findings_json"])
+        self.assertEqual("resolved", next(item for item in findings if item.get("kind") == "bidi")["status"])
+        self.assertEqual("complete", self.store.db.execute(
+            "SELECT state FROM audit_queue WHERE security_id='SEC-reviewed'").fetchone()[0])
+
+    def test_archive_adversarial_analysis_rejects_traversal(self):
+        path = Path(self.temp.name) / "hostile.tar"
+        with tarfile.open(path, "w") as archive:
+            item = tarfile.TarInfo("../../escape")
+            content = b"hostile"
+            item.size = len(content)
+            archive.addfile(item, io.BytesIO(content))
+        _, findings, _ = _archive_members(path)
+        self.assertTrue(any(item["kind"] == "archive-path-traversal" and item["severity"] == "critical"
+                            for item in findings))
 
     def test_resilience_maturity_and_decision_replay_are_reproducible(self):
         self.put("OBJ-build", "objective", {"title": "Build offline"})
@@ -141,7 +185,7 @@ class LibraryTests(unittest.TestCase):
             art = "sha256:" + hashlib.sha256(f"implementation-{index}".encode()).hexdigest()
             self.store.intake_security(f"SEC-build-{index}", art, f"deps:{index}",
                 self.context("security.intake", art), implementation_id=f"IMP-build-{index}")
-            self.store.assess_security(f"SEC-build-{index}", 3, [{"sandbox": "passed"}], [],
+            self.store.assess_security(f"SEC-build-{index}", 3, [{"kind": "sandbox-observation", "sandbox": "passed"}], [],
                                        self.context("security.tier3", art))
             self.store.promote_security(f"SEC-build-{index}", "qualified",
                                         self.context("security.promote", art))
@@ -184,6 +228,42 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual([], result["started_services"])
         self.assertFalse(result["silent_substitution"])
         self.assertEqual("degraded", result["state"])
+
+    def test_foundation_seed_populates_canonical_graph_idempotently(self):
+        context = MutationContext.for_payload("foundation-test", self.store.revision, "library:foundation",
+                                              "human:q", "library.foundation.seed", {})
+        result = seed_foundation(self.store, context)
+        self.assertGreaterEqual(result["entities"], 40)
+        self.assertGreaterEqual(result["relations"], 35)
+        inventory = self.store.inventory()
+        self.assertGreater(inventory["entities"].get("capability", 0), 5)
+        self.assertGreater(inventory["relations"], 30)
+        self.assertTrue(self.store.verify_chain()["valid"])
+        replay = seed_foundation(self.store, context)
+        self.assertEqual(result["entities"], replay["entities"])
+        self.assertEqual(inventory["relations"], self.store.inventory()["relations"])
+
+    def test_resolution_selects_exact_qualified_subject_version_and_artifact(self):
+        seed_foundation(self.store, MutationContext.for_payload(
+            "foundation-resolution", self.store.revision, "library:foundation", "human:q",
+            "library.foundation.seed", {}))
+        content_digest = "sha256:" + hashlib.sha256(b"curated").hexdigest()
+        artifact_id = "ART-" + content_digest.split(":", 1)[1]
+        self.put(artifact_id, "artifact", {"content_digest": content_digest, "bytes": 7})
+        self.store.intake_security("SEC-curated", content_digest, content_digest,
+                                   self.context("security.intake", content_digest))
+        self.store.bind_security("SEC-curated", "IMP-curated-artifact-retention",
+                                 self.context("security.bind", "SEC-curated"),
+                                 "VER-curated-retention-1")
+        self.store.db.execute("UPDATE security_subjects SET state='security_qualified',audit_tier=3 WHERE id='SEC-curated'")
+        self.store.db.commit()
+        result = self.store.resolve("OBJ-lawful-source-retention")
+        self.assertEqual("selected", result["state"])
+        self.assertEqual("IMP-curated-artifact-retention", result["selected"]["id"])
+        selected = result["selected"]["selected_security_subject"]
+        self.assertEqual("SEC-curated", selected["security_id"])
+        self.assertEqual("VER-curated-retention-1", selected["version_id"])
+        self.assertEqual(artifact_id, selected["artifact_id"])
 
     def test_acquisition_is_allowlisted_bounded_asserted_and_content_addressed(self):
         manager = AcquisitionManager(self.store, Path(self.temp.name) / "vault")
@@ -277,6 +357,68 @@ class LibraryTests(unittest.TestCase):
                          {second["id"]: second})
         self.assertEqual("open", third["state"])
 
+    def test_smith_reopens_contained_actor_only_after_fresh_boundary_evidence(self):
+        ledger = Path(self.temp.name) / "confrontations.jsonl"
+        actor = "unproven-actor"
+        rows = [{"actor": actor, "event": "confrontation", "reason": "unregistered",
+                 "ts": f"2026-07-15T00:00:0{index}Z"} for index in range(3)]
+        ledger.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        actor_hash = hashlib.sha256(actor.encode()).hexdigest()[:16]
+        fid = "unauthorized-actor:" + actor_hash
+        forensic_id = "forensic-gap:" + actor_hash
+        contained = {"id": fid, "state": "contained",
+                     "evidence": ["events:3", "last:2026-07-15T00:00:02Z"]}
+        forensic = {"id": forensic_id, "state": "contained",
+                    "evidence": ["events_without_origin:3", "last:2026-07-15T00:00:02Z"]}
+        with patch("arc_cli.integrity.CONFRONTATIONS", ledger):
+            findings, _ = _boundary_rules({fid: contained, forensic_id: forensic})
+            self.assertFalse(any(item["id"] == fid for item in findings))
+            self.assertFalse(any(item["id"] == forensic_id for item in findings))
+            with ledger.open("a") as handle:
+                handle.write(json.dumps({"actor": actor, "event": "confrontation",
+                                         "reason": "unregistered", "ts": "2026-07-15T00:00:03Z"}) + "\n")
+            findings, _ = _boundary_rules({fid: contained, forensic_id: forensic})
+        self.assertTrue(any(item["id"] == fid for item in findings))
+        self.assertTrue(any(item["id"] == forensic_id for item in findings))
+
+    def test_archive_links_allow_contained_parent_segments_but_reject_escape(self):
+        self.assertEqual((True, "root/python"),
+                         _safe_link("root/test/packages/fake/src", "../../../python"))
+        self.assertFalse(_safe_link("root/src", "../../../etc/passwd")[0])
+        self.assertFalse(_safe_link("root/src", "/etc/passwd")[0])
+
+    def test_qualification_queue_does_not_rescan_tier5_assessed_subjects(self):
+        security_id = "SEC-assessed"
+        artifact_digest = "sha256:" + hashlib.sha256(b"assessed").hexdigest()
+        self.store.intake_security(security_id, artifact_digest, artifact_digest,
+                                   self.context("security.intake", artifact_digest))
+        self.store.db.execute("UPDATE security_subjects SET audit_tier=5 WHERE id=?", (security_id,))
+        self.store.db.execute("UPDATE audit_queue SET state='assessed' WHERE security_id=?", (security_id,))
+        self.store.db.commit()
+        self.assertEqual(0, assess_queue(self.store, limit=20)["processed"])
+
+    def test_storage_budget_counts_auxiliary_qualification_evidence(self):
+        evidence = Path(self.temp.name) / "qualification-evidence"
+        trivy = Path(self.temp.name) / "trivy-db"
+        evidence.mkdir(); trivy.mkdir()
+        (evidence / "sbom.json").write_bytes(b"s" * 123)
+        (trivy / "trivy.db").write_bytes(b"t" * 456)
+        with patch.dict(os.environ, {"ARC_QUALIFICATION_EVIDENCE": str(evidence),
+                                    "ARC_TRIVY_DB": str(trivy)}):
+            status = self.store.storage_status()
+        self.assertEqual(579, status["categories"]["qualification"]["used"])
+
+    def test_smith_does_not_treat_feed_time_series_as_conflicting_truth(self):
+        for index in (1, 2):
+            self.store.observe(assertion_id=f"ASR-feed-series-{index}", subject_id="SRC-series",
+                predicate="feed_observation", value={"digest": f"sha256:{index}"},
+                source_id="SRC-series", source_type="catalog", acquisition_method="poll",
+                evidence=[{"poll": index}], base_confidence=.7, volatility="live",
+                context=self.context("assertion.observe", index))
+        with patch("arc_cli.integrity.LIBRARY", self.store.path):
+            findings, _ = _library_rules({})
+        self.assertFalse(any(item["violation_type"] == "unreconciled-claim-conflict" for item in findings))
+
     def test_smith_quarantines_hostile_ingestion_and_files_security_subject(self):
         manager = AcquisitionManager(self.store, Path(self.temp.name) / "vault")
         policy = {"name": "hostile fixture", "source_type": "test", "authority": "fixture",
@@ -365,6 +507,29 @@ class LibraryTests(unittest.TestCase):
         expected = self.store.db.execute("SELECT expected_digest FROM acquisition_jobs").fetchone()[0]
         self.assertEqual(receipt["digest"], expected)
 
+    def test_curated_pypi_catalog_requires_approved_license_and_sha256(self):
+        manager = AcquisitionManager(self.store, Path(self.temp.name) / "vault")
+        policy = {"name": "curated package", "source_type": "package-registry", "authority": "fixture",
+                  "allowed_hosts": ["pypi.org", "files.pythonhosted.org"], "license": "MIT",
+                  "approved_licenses": ["MIT"], "project": "safe-project", "category": "packages",
+                  "feed_url": "https://pypi.org/pypi/safe-project/json", "feed_format": "pypi-project-json",
+                  "max_items_per_poll": 2, "force_security_audit": True}
+        manager.register_source("SRC-safe-project", policy,
+                                self.context("acquisition.source.register", policy))
+        artifact_digest = hashlib.sha256(b"wheel").hexdigest()
+        feed = json.dumps({"info": {"name": "safe-project", "version": "1.0", "license_expression": "MIT"},
+                           "urls": [{"packagetype": "bdist_wheel", "filename": "safe_project-1.0.whl",
+                                     "url": "https://files.pythonhosted.org/packages/safe_project-1.0.whl",
+                                     "digests": {"sha256": artifact_digest}}]}).encode()
+        receipt = {"url": policy["feed_url"], "network": {"host": "pypi.org"},
+                   "bytes": len(feed), "digest": "sha256:" + hashlib.sha256(feed).hexdigest()}
+        with patch.object(manager, "_fetch_feed", return_value=(feed, receipt)):
+            result = manager.poll("SRC-safe-project", self.context("acquisition.poll", "pypi"))["data"]
+        self.assertEqual(1, result["queued"])
+        job = self.store.db.execute("SELECT expected_digest,state FROM acquisition_jobs").fetchone()
+        self.assertEqual("sha256:" + artifact_digest, job["expected_digest"])
+        self.assertEqual("queued", job["state"])
+
     def test_governed_retry_is_limited_to_cross_mount_promotions(self):
         manager = AcquisitionManager(self.store, Path(self.temp.name) / "vault")
         policy = {"name": "fixture", "source_type": "publisher", "authority": "fixture",
@@ -389,8 +554,8 @@ class LibraryTests(unittest.TestCase):
     def test_default_catalog_seed_is_governed_and_idempotent(self):
         manager = AcquisitionManager(self.store, Path(self.temp.name) / "vault")
         result = manager.seed_default_catalogs(self.context("acquisition.catalogs.seed", "defaults"))
-        self.assertEqual(7, result["registered"])
-        self.assertEqual(7, manager.sources()["count"])
+        self.assertEqual(len(DEFAULT_CATALOGS), result["registered"])
+        self.assertEqual(len(DEFAULT_CATALOGS), manager.sources()["count"])
         modes = {row["payload"]["acquisition_mode"] for row in manager.sources()["sources"]}
         self.assertEqual({"artifact", "metadata_only"}, modes)
         nvd = next(row for row in manager.sources()["sources"] if row["id"] == "SRC-nvd-modified")

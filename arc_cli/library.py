@@ -519,16 +519,55 @@ class LibraryStore:
     def assess_security(self, security_id: str, tier: int, evidence: list[Any], findings: list[Any],
                         context: MutationContext) -> dict[str, Any]:
         if tier not in range(0, 6): raise ValueError("audit tier must be 0 through 5")
+        if not evidence or not all(isinstance(item, dict) for item in evidence):
+            raise ValueError("audit evidence must contain structured records")
+        required_kinds = {2: "static-analysis", 3: "sandbox-observation",
+                          4: "adversarial-analysis", 5: "runtime-observation"}
+        required = required_kinds.get(tier)
+        if required and not any(item.get("kind") == required for item in evidence):
+            raise ValueError(f"tier {tier} requires {required} evidence")
         def apply(db: sqlite3.Connection, rev: int) -> Any:
             row = db.execute("SELECT * FROM security_subjects WHERE id=?", (security_id,)).fetchone()
             if not row: raise ValueError(f"unknown security subject: {security_id}")
-            blocker = any(str(f.get("severity", "")).lower() in {"critical", "blocker"} for f in findings if isinstance(f, dict))
-            state = "quarantined" if blocker else ("sandbox_observed" if tier >= 3 else "statically_inspected")
+            at = utcnow()
+            prior_evidence = json.loads(row["evidence_json"])
+            prior_findings = json.loads(row["findings_json"])
+            normalized_findings = []
+            for finding in prior_findings:
+                item = dict(finding) if isinstance(finding, dict) else {"kind": "legacy-finding", "detail": str(finding)}
+                item.setdefault("status", "open")
+                normalized_findings.append(item)
+            for finding in findings:
+                if not isinstance(finding, dict):
+                    continue
+                item = {**finding, "tier": tier, "observed_at": at}
+                item.setdefault("status", "open")
+                resolves = item.get("resolves_kind")
+                if resolves:
+                    for prior in normalized_findings:
+                        if prior.get("kind") == resolves and prior.get("status", "open") == "open":
+                            prior["status"] = "resolved"
+                            prior["resolved_at"] = at
+                            prior["resolved_by"] = item.get("evidence_digest", "deterministic reassessment")
+                normalized_findings.append(item)
+            blocker = any(str(f.get("severity", "")).lower() in {"critical", "blocker"}
+                          and f.get("status", "open") == "open" for f in normalized_findings)
+            if blocker:
+                state = "quarantined"
+            elif row["state"] in {"suspected", "quarantined", "revoked", "prohibited"}:
+                state = row["state"]
+            else:
+                state = "sandbox_observed" if tier >= 3 else "statically_inspected"
+            evidence_record = {"tier": tier, "observed_at": at, "evidence": evidence,
+                               "evidence_digest": "sha256:" + digest(evidence)}
             db.execute("UPDATE security_subjects SET state=?,audit_tier=?,findings_json=?,evidence_json=?,last_assessed_at=?,revision=? WHERE id=?",
-                       (state, max(tier, row["audit_tier"]), canonical(findings), canonical(evidence), utcnow(), rev, security_id))
+                       (state, max(tier, row["audit_tier"]), canonical(normalized_findings),
+                        canonical(prior_evidence + [evidence_record]), at, rev, security_id))
             db.execute("UPDATE audit_queue SET state=?,revision=? WHERE security_id=?",
-                       ("blocked" if blocker else ("complete" if tier >= 3 else "needs_deeper_audit"), rev, security_id))
-            return {"security_id": security_id, "state": state, "tier": tier, "blocking": blocker}
+                       ("blocked" if blocker else ("assessed" if tier >= 5 else "needs_deeper_audit"), rev, security_id))
+            return {"security_id": security_id, "state": state, "tier": tier, "blocking": blocker,
+                    "evidence_digest": evidence_record["evidence_digest"],
+                    "open_findings": sum(1 for f in normalized_findings if f.get("status", "open") == "open")}
         return self.mutate(f"security.tier{tier}", context, apply)
 
     def promote_security(self, security_id: str, target: str, context: MutationContext,
@@ -543,15 +582,43 @@ class LibraryStore:
             row = db.execute("SELECT * FROM security_subjects WHERE id=?", (security_id,)).fetchone()
             if not row: raise ValueError(f"unknown security subject: {security_id}")
             findings = json.loads(row["findings_json"])
-            if row["audit_tier"] < tier or any(str(x.get("severity", "")).lower() in {"critical", "blocker"} for x in findings if isinstance(x, dict)):
-                raise PermissionError(f"{target} gate requires tier {tier} and no blocking finding")
+            open_blockers = [x for x in findings if isinstance(x, dict)
+                             and x.get("status", "open") == "open"
+                             and str(x.get("severity", "")).lower() in {"high", "critical", "blocker"}]
+            if row["audit_tier"] < tier or open_blockers:
+                raise PermissionError(f"{target} gate requires tier {tier} and no open high/blocking finding")
             if target in {"ready", "active", "native"} and (not authority or not rollback or not health_check):
                 raise PermissionError(f"{target} requires authority, rollback, and health check")
             if target == "native" and authority != "founder":
                 raise PermissionError("native requires founder/designated approval")
             db.execute("UPDATE security_subjects SET state=?,revision=? WHERE id=?", (state, rev, security_id))
-            return {"security_id": security_id, "promotion": target, "state": state}
+            if target in {"qualified", "ready", "active", "native"}:
+                db.execute("UPDATE audit_queue SET state='complete',reason=?,revision=? WHERE security_id=?",
+                           (f"governed promotion to {target}", rev, security_id))
+            return {"security_id": security_id, "promotion": target, "state": state,
+                    "audit_tier": row["audit_tier"], "open_blockers": 0}
         return self.mutate("security.promote", context, apply)
+
+    def bind_security(self, security_id: str, implementation_id: str,
+                      context: MutationContext, version_id: str | None = None) -> dict[str, Any]:
+        """Bind an exact audit subject to a governed implementation without changing its trust state."""
+        def apply(db: sqlite3.Connection, rev: int) -> Any:
+            row = db.execute("SELECT implementation_id,version_id,state FROM security_subjects WHERE id=?",
+                             (security_id,)).fetchone()
+            if not row: raise ValueError(f"unknown security subject: {security_id}")
+            if not db.execute("SELECT 1 FROM entities WHERE id=? AND entity_type='implementation'",
+                              (implementation_id,)).fetchone():
+                raise ValueError(f"unknown implementation: {implementation_id}")
+            if row["implementation_id"] not in {None, implementation_id}:
+                raise ValueError("security subject is already bound to another implementation")
+            if version_id and not db.execute("SELECT 1 FROM entities WHERE id=? AND entity_type='version'",
+                                             (version_id,)).fetchone():
+                raise ValueError(f"unknown version: {version_id}")
+            db.execute("UPDATE security_subjects SET implementation_id=?,version_id=COALESCE(?,version_id),revision=? WHERE id=?",
+                       (implementation_id, version_id, rev, security_id))
+            return {"security_id": security_id, "implementation_id": implementation_id,
+                    "version_id": version_id or row["version_id"], "state_unchanged": row["state"]}
+        return self.mutate("security.bind", context, apply)
 
     def revoke(self, security_id: str, context: MutationContext, reason: str) -> dict[str, Any]:
         def apply(db: sqlite3.Connection, rev: int) -> Any:
@@ -560,6 +627,8 @@ class LibraryStore:
             affected = self.affected_closure(security_id, connection=db)
             for sid in affected:
                 db.execute("UPDATE security_subjects SET state='revoked',revision=? WHERE id=?", (rev, sid))
+                db.execute("UPDATE audit_queue SET state='complete',reason=?,revision=? WHERE security_id=?",
+                           ("closed by exact revocation propagation", rev, sid))
             return {"revoked": security_id, "reason": reason, "affected_closure": affected}
         return self.mutate("security.revoke", context, apply)
 
@@ -740,17 +809,31 @@ class LibraryStore:
             if p.get("environment_compatible") is False: exclusions.append("environment")
             if p.get("confidence") is None or float(p.get("confidence", 0)) < .5:
                 exclusions.append("insufficient_evidence")
-            subjects = self.db.execute("SELECT state FROM security_subjects WHERE implementation_id=? OR version_id=?", (c["id"], c["id"])).fetchall()
-            if not subjects or not any(x[0] in ELIGIBLE_SECURITY for x in subjects): exclusions.append("security")
+            subjects = self.db.execute("""SELECT id,state,artifact_digest,version_id,last_assessed_at
+              FROM security_subjects WHERE implementation_id=? OR version_id=?
+              ORDER BY COALESCE(last_assessed_at,'') DESC,id""", (c["id"], c["id"])).fetchall()
+            eligible_subjects = []
+            for subject in subjects:
+                if subject["state"] not in ELIGIBLE_SECURITY:
+                    continue
+                artifact = self.db.execute("""SELECT id FROM entities WHERE entity_type='artifact'
+                  AND json_extract(payload_json,'$.content_digest')=? ORDER BY id LIMIT 1""",
+                  (subject["artifact_digest"],)).fetchone()
+                eligible_subjects.append({"security_id": subject["id"], "state": subject["state"],
+                    "artifact_digest": subject["artifact_digest"], "artifact_id": artifact[0] if artifact else None,
+                    "version_id": subject["version_id"], "last_assessed_at": subject["last_assessed_at"]})
+            if not eligible_subjects: exclusions.append("security")
             comparisons.append({"id": c["id"], "eligible": not exclusions, "exclusions": exclusions,
                                 "score": self._candidate_score(c), "optionality": p.get("optionality", 0),
-                                "strategic_dependencies": p.get("critical_dependencies", []), "payload": p})
+                                "strategic_dependencies": p.get("critical_dependencies", []), "payload": p,
+                                "eligible_security_subjects": eligible_subjects})
         eligible = [x for x in comparisons if x["eligible"]]
         if not eligible:
             return {"state": "investigation_required" if candidates else "unknown",
                     "reason": "no eligible implementation", "objective_id": objective_id,
                     "candidates": comparisons, "registry_fingerprint": registry_fingerprint}
         selected = max(eligible, key=lambda x: (x["score"], x["optionality"], x["id"]))
+        selected = {**selected, "selected_security_subject": selected["eligible_security_subjects"][0]}
         op = objective["payload"]
         return {"state": "selected", "objective_id": objective_id,
                 "requested_constraints": op.get("constraints", {}),
@@ -817,6 +900,27 @@ class LibraryStore:
         for item in self.search("artifact"):
             category = item["payload"].get("storage_category", "qualification")
             used[category] = used.get(category, 0) + int(item["payload"].get("bytes", 0))
+        # Qualification evidence and the offline vulnerability database are
+        # operational bytes even though they are not canonical Artifact entities.
+        # Count regular files without following symlinks so the 1 TB gate cannot
+        # be bypassed by auxiliary scanner state.
+        auxiliary = [
+            Path(os.environ.get("ARC_QUALIFICATION_EVIDENCE", "/srv/home-cloud/arc/qualification-evidence")),
+            Path(os.environ.get("ARC_TRIVY_DB", str(Path.home() / ".cache/trivy/db"))),
+        ]
+        for root in auxiliary:
+            if not root.is_dir():
+                continue
+            counted = 0
+            for path in root.rglob("*"):
+                if counted >= 1_000_000:
+                    break
+                try:
+                    if path.is_file() and not path.is_symlink():
+                        used["qualification"] += path.stat().st_size
+                        counted += 1
+                except OSError:
+                    continue
         total = sum(used.values()); ratio = total / TOTAL_STORAGE_BUDGET
         return {"budget_bytes": TOTAL_STORAGE_BUDGET, "used_bytes": total,
                 "utilization": ratio, "categories": {k: {"used": used[k], "budget": v} for k, v in STORAGE_BUDGET.items()},
@@ -919,12 +1023,22 @@ def library_builtin(operation: str, args: list[str], actor: str,
         if operation == "decision.compare": return store.compare_decision(args[0], registry_fingerprint)
         if operation == "library.resolve": return store.resolve(args[0], registry_fingerprint=registry_fingerprint)
         context, values = mutation_options(args, store.revision, actor, operation)
+        if operation == "security.investigate":
+            if values: raise ValueError("usage: security investigate --idempotency KEY")
+            from .integrity import investigate_findings
+            report = investigate_findings(context.actor, store._signature)
+            return store.record_learning("outcome", {"smith_investigation": report},
+                                         [{"resolution_count": report["investigated"]}], context)
         if operation == "acquisition.source.register":
             if len(values) != 2: raise ValueError("usage: library source register SRC-ID '<JSON>'")
             return acquisition.register_source(values[0], json.loads(values[1]), context)
         if operation == "acquisition.catalogs.seed":
             if values: raise ValueError("usage: library catalogs seed --idempotency KEY")
             return acquisition.seed_default_catalogs(context)
+        if operation == "library.foundation.seed":
+            if values: raise ValueError("usage: library foundation seed --idempotency KEY")
+            from .population import seed_foundation
+            return seed_foundation(store, context)
         if operation == "acquisition.enqueue":
             if len(values) != 3: raise ValueError("usage: library acquisition enqueue ACQ-ID SRC-ID '<JSON>'")
             return acquisition.enqueue(values[0], values[1], json.loads(values[2]), context)
@@ -963,6 +1077,9 @@ def library_builtin(operation: str, args: list[str], actor: str,
         if operation == "security.promote":
             data = json.loads(values[2]) if len(values) > 2 else {}
             return store.promote_security(values[0], values[1], context, **data)
+        if operation == "security.bind":
+            if len(values) not in {2, 3}: raise ValueError("usage: security bind SEC-ID IMP-ID [VER-ID]")
+            return store.bind_security(values[0], values[1], context, values[2] if len(values) == 3 else None)
         if operation == "security.revoke": return store.revoke(values[0], context, " ".join(values[1:]))
         if operation.startswith("security.transition."):
             return store.transition_security(values[0], operation.rsplit(".", 1)[1], " ".join(values[1:]), context)

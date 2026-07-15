@@ -123,10 +123,26 @@ arc library acquisition enqueue ACQ-example SRC-example \
 arc library acquisition status
 ```
 
-`arc-library-acquire.timer` drains up to four objects every ten minutes. The service starts
-no content-serving daemon and never promotes executable content. Source-specific cadence keeps
-large catalogs bounded. The canonical `/usr/local/bin/arc-spine` dispatcher is v3; the frozen
-v2 rollback link remains available for an atomic recovery.
+`arc-library-acquire.timer` drains up to four objects every ten minutes. One failed upstream is
+recorded in the cycle receipt but cannot starve unrelated catalogs or the existing queue. The
+service starts no content-serving daemon and never promotes executable content. Source-specific
+cadence keeps large catalogs bounded. The canonical `/usr/local/bin/arc-spine` dispatcher is v3;
+the frozen v2 rollback link remains available for an atomic recovery.
+
+`arc-library-qualify.timer` separately collects non-executing Tier 2-5 evidence for every staged
+artifact. It verifies the exact digest, inventories archives, rejects traversal, devices, set-id
+entries, escaping links and bombs, scans secrets and malware, records SBOM/tool disagreements,
+compares two safe extractions, and exercises a hostile fixture. It never executes or promotes the
+subject; an authorized Captain or bounded worker must review open findings and promote the exact
+security subject. Runtime evidence remains explicitly not applicable until a subject is actually
+activated under containment. CycloneDX and vulnerability reports are retained by exact subject
+digest under `/srv/home-cloud/arc/qualification-evidence`; Gitleaks evidence stores redacted
+rule/path/line/fingerprint metadata and never stores a secret value in a receipt.
+
+`arc-library-recovery-drill.timer` runs weekly. It produces a signed SQLite backup and manifest,
+restores into scratch state, verifies the event chain and projection parity, samples CAS digests,
+runs `git fsck` on the bare mirror, proves quarantine cannot execute, and tests revocation across a
+synthetic exact dependency edge. It never overwrites production state.
 
 ### Smith security coordination
 
@@ -151,13 +167,16 @@ to exact plain-text RFC objects without following arbitrary feed links.
 
 ### Governed broad catalogs and host boundary
 
-`arc library catalogs seed` installs the governed baseline catalog set: PyPI release metadata,
-Hugging Face model and dataset metadata, uv release source snapshots, NVD modified CVEs, CISA
-Known Exploited Vulnerabilities, and Python documentation. Mixed-license catalogs are
-`metadata_only`: each discovery becomes an assertion but no payload is copied. Clearly licensed
-or public-domain objects use digest-aware acquisition. Source and documentation archives are
-always staged for security audit and never inherit readiness. Each catalog has its own bounded
-poll interval, so large immutable objects are not fetched every ten minutes.
+`arc library catalogs seed` installs 18 baseline definitions; with the RFC Editor feed the live
+set is 19. It includes curated Requests, pip, packaging, and wheel payloads from PyPI; Hugging Face
+model and dataset metadata; an ONNX model; the Iris dataset; uv source releases; NVD and CISA
+advisories; IANA, SPDX, Unicode, and MITRE CWE material; and Python documentation. Curated package
+payloads require an exact project, approved license, upstream SHA-256, artifact kind, and host.
+Mixed-license catalogs are `metadata_only`: discoveries become assertions but payloads are not
+copied. Data.gov is held metadata-only until a production API credential is configured; the
+public `DEMO_KEY` is not used for unattended polling. Clearly licensed or public-domain objects
+use digest-aware acquisition. Source and documentation archives are always staged for security
+audit and never inherit readiness. Each catalog has its own bounded poll interval.
 
 The host bind-mounts `/mnt/hdd/arc-library/quarantine` onto itself with
 `noexec,nosuid,nodev`; the canonical fstab fragment is in
