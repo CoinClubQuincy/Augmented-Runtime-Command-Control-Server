@@ -47,7 +47,8 @@ class GatewayTests(unittest.TestCase):
     def test_capability_manifest(self):
         status, data = self.request(path="/v1/capabilities")
         self.assertEqual(status, 200)
-        self.assertEqual(len(data["capabilities"]), 8)
+        self.assertEqual(len(data["capabilities"]), 12)
+        self.assertIn("backup.status", [row["id"] for row in data["capabilities"]])
         self.assertTrue(all(row["effect"] == "observe" for row in data["capabilities"]))
         self.assertEqual(self.calls, [])
 
@@ -56,6 +57,13 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(data["capability"], "storage.status")
         self.assertEqual(self.calls, ["storage.status"])
+
+    def test_backup_and_storage_inventory(self):
+        for capability in ("backup.status", "storage.mounts", "storage.devices", "package.list"):
+            status, data = self.request(path="/v1/observe/" + capability)
+            self.assertEqual(status, 200)
+            self.assertEqual(data["capability"], capability)
+        self.assertEqual(self.calls, ["backup.status", "storage.mounts", "storage.devices", "package.list"])
 
     def test_arbitrary_operation_not_exposed(self):
         self.assertEqual(self.request(path="/v1/observe/vm.destroy")[0], 404)
