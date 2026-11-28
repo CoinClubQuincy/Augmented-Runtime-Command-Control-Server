@@ -90,6 +90,8 @@ def handler_for(token: str, session_file: Path, executor=observe, jobs=None):
         def do_GET(self):
             if not self.authenticated():
                 return self.reply(401, {"schema": SCHEMA, "ok": False})
+            if jobs is not None and self.path == "/v1/jobs":
+                return self.reply(200, {"schema": SCHEMA, "ok": True, "jobs": jobs.recent()})
             if jobs is not None and self.path.startswith("/v1/jobs/"):
                 try:
                     job = jobs.get(self.path.removeprefix("/v1/jobs/"))
