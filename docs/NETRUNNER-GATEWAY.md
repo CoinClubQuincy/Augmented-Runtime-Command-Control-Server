@@ -13,3 +13,10 @@ Place the loopback service behind an owner-configured HTTPS reverse proxy restri
 The 8 routing reference tests and 8 HTTP gateway tests passed in an isolated Linux environment on files with Git blob hashes matching the branch. The HTTP tests use a mocked Arc executor; they do not certify real registry dispatch, actual authorization or the live Arc server. The Swift client's routing implementation is independent of the Python reference policy.
 
 Before activation: run full Arc CI, verify all eight command effects and roles against the deployed registry, inspect actual ledger receipts and redactions, test invalid/revoked session behavior, verify endpoint authentication and isolated LAN/Tailscale paths, apply proxy resource/rate limits and check that existing workloads are unaffected. Do not claim full integration until the physical device and production-independent acceptance tests pass.
+
+
+## Optional durable observation queue
+
+The gateway accepts an optional private jobs directory via its `--jobs-directory` option. Without this option, the existing synchronous interface and POST rejection remain unchanged. With it, authenticated clients can submit one allowlisted observation with a UUID, retrieve a persisted state/result by UUID, or request cancellation while queued. UUIDs are bound to capability IDs and duplicate submissions do not re-run the same job. One worker executes at a time, the active queue and retention are bounded, and restart marks orphaned jobs interrupted rather than replaying them. The database contains infrastructure observations and must remain private. Do not share a database across gateway instances; this version is single-process and single-principal.
+
+Run `python3 -m netrunner_gateway.check` locally on Arc to check the registry contracts and run the NetRunner test suites. Add `--full-arc-suite` only after reviewing the existing test environment. Five new observation-job tests have been authored; their execution is delegated to the owner's computer. No live service or production change was made. HTTPS reverse proxy, session issuance, device pairing and actual runtime certification remain local deployment tasks.
