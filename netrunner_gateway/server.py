@@ -64,7 +64,7 @@ def observe(capability: str, session_file: Path) -> dict:
     return result
 
 
-def handler_for(token: str, session_file: Path, executor=observe):
+def handler_for(token: str, session_file: Path, executor=observe, jobs=None):
     class Handler(BaseHTTPRequestHandler):
         def setup(self):
             self.request.settimeout(10)
@@ -83,10 +83,19 @@ def handler_for(token: str, session_file: Path, executor=observe):
             self.end_headers()
             self.wfile.write(data)
 
-        def do_GET(self):
+        def authenticated(self):
             supplied = self.headers.get("Authorization", "")
-            if not hmac.compare_digest(supplied.encode(), ("Bearer " + token).encode()):
+            return hmac.compare_digest(supplied.encode(), ("Bearer " + token).encode())
+
+        def do_GET(self):
+            if not self.authenticated():
                 return self.reply(401, {"schema": SCHEMA, "ok": False})
+            if jobs is not None and self.path.startswith("/v1/jobs/"):
+                try:
+                    job = jobs.get(self.path.removeprefix("/v1/jobs/"))
+                except (ValueError, KeyError):
+                    return self.reply(404, {"schema": SCHEMA, "ok": False})
+                return self.reply(200, {"schema": SCHEMA, "ok": True, "job": job})
             if self.path == "/v1/capabilities":
                 return self.reply(200, {"schema": SCHEMA, "ok": True,
                     "capabilities": [{"id": key, "effect": "observe"} for key in sorted(CAPABILITIES)]})
@@ -101,7 +110,29 @@ def handler_for(token: str, session_file: Path, executor=observe):
             self.reply(200, {"schema": SCHEMA, "ok": True, "capability": capability, "result": result})
 
         def do_POST(self):
-            self.reply(405, {"schema": SCHEMA, "ok": False})
+            if jobs is None:
+                return self.reply(405, {"schema": SCHEMA, "ok": False})
+            if not self.authenticated():
+                return self.reply(401, {"schema": SCHEMA, "ok": False})
+            try:
+                length = int(self.headers.get("Content-Length", "-1"))
+                if not 0 < length <= 2048:
+                    raise ValueError("invalid body length")
+                body = json.loads(self.rfile.read(length))
+                if not isinstance(body, dict):
+                    raise ValueError("invalid body")
+                if self.path == "/v1/jobs" and set(body) == {"capability", "request_id"}:
+                    capability = body["capability"]
+                    if not isinstance(capability, str) or capability not in CAPABILITIES:
+                        raise ValueError("invalid capability")
+                    job = jobs.submit(capability, body["request_id"])
+                elif self.path == "/v1/jobs/cancel" and set(body) == {"id"}:
+                    job = jobs.cancel(body["id"])
+                else:
+                    return self.reply(404, {"schema": SCHEMA, "ok": False})
+            except (ValueError, TypeError, AttributeError, KeyError):
+                return self.reply(400, {"schema": SCHEMA, "ok": False})
+            return self.reply(200, {"schema": SCHEMA, "ok": True, "job": job})
 
     return Handler
 
@@ -111,13 +142,22 @@ def main():
     parser.add_argument("--token-file", type=Path, required=True)
     parser.add_argument("--session-file", type=Path, required=True)
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--jobs-directory", type=Path, help="Optional private directory for durable observation jobs")
     args = parser.parse_args()
     token = read_private(args.token_file)
     if len(token) < 32 or any(c.isspace() for c in token):
         parser.error("gateway token must be at least 32 non-whitespace characters")
     read_private(args.session_file)
-    with HTTPServer(("127.0.0.1", args.port), handler_for(token, args.session_file)) as server:
-        server.serve_forever()
+    jobs = None
+    if args.jobs_directory:
+        from .jobs import ObservationJobs
+        jobs = ObservationJobs(args.jobs_directory, observe, args.session_file)
+    try:
+        with HTTPServer(("127.0.0.1", args.port), handler_for(token, args.session_file, jobs=jobs)) as server:
+            server.serve_forever()
+    finally:
+        if jobs is not None:
+            jobs.close()
 
 
 if __name__ == "__main__":
