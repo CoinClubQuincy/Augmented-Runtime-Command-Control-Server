@@ -106,6 +106,12 @@ class ObservationJobs:
         return dict(id=row[0], capability=row[1], state=row[2], created=row[3], updated=row[4],
                     result=json.loads(row[5]) if row[5] else None)
 
+    def recent(self) -> list[dict]:
+        # Return metadata only; full observation results require the individual job ID.
+        with self.connect() as db:
+            rows = db.execute("SELECT id, capability, state, created, updated FROM jobs ORDER BY updated DESC LIMIT 50").fetchall()
+        return [dict(id=row[0], capability=row[1], state=row[2], created=row[3], updated=row[4]) for row in rows]
+
     def cancel(self, ident: str) -> dict:
         ident = str(uuid.UUID(ident))
         with self.lock, self.connect() as db:
