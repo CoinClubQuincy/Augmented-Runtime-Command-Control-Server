@@ -44,6 +44,27 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(self.request(path="/v1/execute")[0], 404)
         self.assertEqual(self.calls, [])
 
+    def test_capability_manifest(self):
+        status, data = self.request(path="/v1/capabilities")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(data["capabilities"]), 8)
+        self.assertTrue(all(row["effect"] == "observe" for row in data["capabilities"]))
+        self.assertEqual(self.calls, [])
+
+    def test_expanded_observation(self):
+        status, data = self.request(path="/v1/observe/storage.status")
+        self.assertEqual(status, 200)
+        self.assertEqual(data["capability"], "storage.status")
+        self.assertEqual(self.calls, ["storage.status"])
+
+    def test_arbitrary_operation_not_exposed(self):
+        self.assertEqual(self.request(path="/v1/observe/vm.destroy")[0], 404)
+        self.assertEqual(self.calls, [])
+
+    def test_discovery_requires_authentication(self):
+        self.assertEqual(self.request(path="/v1/capabilities", token="wrong")[0], 401)
+        self.assertEqual(self.calls, [])
+
     def test_no_post(self):
         self.assertEqual(self.request(method="POST")[0], 405)
         self.assertEqual(self.calls, [])
