@@ -13,13 +13,21 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMA = "netrunner.arc/v1"
 MAX_RESPONSE = 128 * 1024
-CAPABILITIES = {"system.status": ("system", "status")}
+CAPABILITIES = {
+    "system.status": ("system", "status"),
+    "system.inventory": ("system", "inventory"),
+    "storage.status": ("storage", "status"),
+    "service.list": ("service", "list"),
+    "vm.list": ("vm", "list"),
+    "container.list": ("container", "list"),
+    "toolchain.status": ("toolchain", "status"),
+    "security.status": ("security", "status"),
+}
 
 
 def read_private(path: Path) -> str:
-    if path.is_symlink():
-        raise ValueError("credential must not be a symlink")
-    with path.open("r", encoding="utf-8") as handle:
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "r", encoding="utf-8") as handle:
         info = os.fstat(handle.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077 or info.st_uid != os.getuid():
             raise ValueError("credential must be an owner-only regular file")
@@ -41,7 +49,7 @@ def observe(capability: str, session_file: Path) -> dict:
         raise ValueError("registry no longer permits this observation")
     read_private(session_file)
     proc = subprocess.run(
-        [str(ROOT / "bin" / "arc"), "--json", "--session-file", str(session_file), *words],
+        [str(ROOT / "bin" / "arc"), "--json", "--verbose", "--session-file", str(session_file), *words],
         cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, timeout=20, check=False,
     )
     if len(proc.stdout) > MAX_RESPONSE:
@@ -49,13 +57,19 @@ def observe(capability: str, session_file: Path) -> dict:
     if proc.returncode != 0:
         raise ValueError("Arc declined or failed the request")
     result = json.loads(proc.stdout)
-    if not isinstance(result, dict) or result.get("ok") is not True:
+    if (not isinstance(result, dict) or result.get("ok") is not True
+            or result.get("schema") != "arc.result/v1" or result.get("command_id") != capability
+            or not isinstance(result.get("request_id"), str) or not result["request_id"]):
         raise ValueError("Arc did not return a successful result")
     return result
 
 
 def handler_for(token: str, session_file: Path, executor=observe):
     class Handler(BaseHTTPRequestHandler):
+        def setup(self):
+            self.request.settimeout(10)
+            super().setup()
+
         def log_message(self, *_):
             # Never log authorization headers or returned infrastructure data.
             pass
@@ -73,13 +87,18 @@ def handler_for(token: str, session_file: Path, executor=observe):
             supplied = self.headers.get("Authorization", "")
             if not hmac.compare_digest(supplied.encode(), ("Bearer " + token).encode()):
                 return self.reply(401, {"schema": SCHEMA, "ok": False})
-            if self.path != "/v1/status":
+            if self.path == "/v1/capabilities":
+                return self.reply(200, {"schema": SCHEMA, "ok": True,
+                    "capabilities": [{"id": key, "effect": "observe"} for key in sorted(CAPABILITIES)]})
+            capability = "system.status" if self.path == "/v1/status" else (
+                self.path.removeprefix("/v1/observe/") if self.path.startswith("/v1/observe/") else "")
+            if capability not in CAPABILITIES:
                 return self.reply(404, {"schema": SCHEMA, "ok": False})
             try:
-                result = executor("system.status", session_file)
+                result = executor(capability, session_file)
             except (OSError, ValueError, subprocess.SubprocessError, TypeError):
                 return self.reply(503, {"schema": SCHEMA, "ok": False, "error": "Arc observation unavailable"})
-            self.reply(200, {"schema": SCHEMA, "ok": True, "capability": "system.status", "result": result})
+            self.reply(200, {"schema": SCHEMA, "ok": True, "capability": capability, "result": result})
 
         def do_POST(self):
             self.reply(405, {"schema": SCHEMA, "ok": False})
