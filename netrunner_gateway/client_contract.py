@@ -43,7 +43,7 @@ def inspect_client(root: Path, capabilities: set[str]) -> list[str]:
     if set(cases) != {case for case, _ in mappings}:
         errors.append("Arc plan enum and handler mappings disagree")
     for value in cases.values():
-        if re.search(r"(?<![\w.])" + re.escape(value) + r"(?![\w.])", plan_skill) is None:
+        if re.search(r"(?<![\w.])" + re.escape(value) + r"(?!\w|\.[a-z0-9])", plan_skill) is None:
             errors.append("plan skill omits operation: " + value)
     return errors
 
