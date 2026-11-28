@@ -78,6 +78,16 @@ class ObservationJobTests(unittest.TestCase):
         self.assertEqual(self.jobs.get(ident)["state"], "interrupted")
         self.assertEqual(self.calls, [])
 
+    def test_recent_lists_metadata_not_result(self):
+        ident = str(uuid.uuid4())
+        self.jobs.submit("system.status", ident)
+        self.release.set()
+        self.wait_for(ident, "succeeded")
+        rows = self.jobs.recent()
+        self.assertEqual(rows[0]["id"], ident)
+        self.assertEqual(rows[0]["state"], "succeeded")
+        self.assertNotIn("result", rows[0])
+
     def test_receipt_mismatch_fails(self):
         self.jobs.close()
         self.jobs = ObservationJobs(self.directory, lambda *_: {"schema": "arc.result/v1", "ok": True,
