@@ -68,3 +68,42 @@ class GatewayTests(unittest.TestCase):
     def test_no_post(self):
         self.assertEqual(self.request(method="POST")[0], 405)
         self.assertEqual(self.calls, [])
+
+
+class EventFeedGatewayTests(unittest.TestCase):
+    def setUp(self):
+        class Feed:
+            def events(self, cursor):
+                return {"feed_id": "00000000-0000-0000-0000-000000000001",
+                        "reset": False, "more": False, "next_cursor": cursor, "events": []}
+        self.server = HTTPServer(("127.0.0.1", 0),
+                                 handler_for("test-token", Path("unused"), jobs=Feed()))
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join()
+
+    def request(self, path, token="test-token"):
+        with_connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=3)
+        try:
+            with_connection.request("GET", path, headers={"Authorization": "Bearer " + token})
+            response = with_connection.getresponse()
+            return response.status, json.loads(response.read())
+        finally:
+            with_connection.close()
+
+    def test_event_feed_authentication(self):
+        self.assertEqual(self.request("/v1/events/0", "wrong")[0], 401)
+
+    def test_event_feed_cursor(self):
+        status, payload = self.request("/v1/events/23")
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["next_cursor"], 23)
+        self.assertEqual(payload["events"], [])
+
+    def test_event_feed_rejects_invalid_path(self):
+        for path in ("/v1/events/-1", "/v1/events/nope", "/v1/events/123456789012345678901"):
+            self.assertEqual(self.request(path)[0], 400)
