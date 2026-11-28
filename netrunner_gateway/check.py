@@ -9,6 +9,7 @@ import sys
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--full-arc-suite", action="store_true")
+    parser.add_argument("--netrunner-checkout", type=Path, help="Optional local mobile checkout for cross-repository contract validation.")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     sys.path.insert(0, str(root))
@@ -23,6 +24,15 @@ def main():
     if errors:
         print(json.dumps({"registry_mismatch": errors}))
         return 1
+    if args.netrunner_checkout:
+        from netrunner_gateway.client_contract import inspect_client
+        try:
+            mismatches = inspect_client(args.netrunner_checkout, set(CAPABILITIES))
+        except (OSError, UnicodeError, IndexError) as error:
+            mismatches = ["Cannot read NetRunner source: " + type(error).__name__]
+        if mismatches:
+            print(json.dumps({"mobile_contract_mismatch": mismatches}))
+            return 1
     suites = ["test_netrunner_*.py"] if not args.full_arc_suite else ["test*.py"]
     for suite in suites:
         proc = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", suite, "-v"], cwd=root)
