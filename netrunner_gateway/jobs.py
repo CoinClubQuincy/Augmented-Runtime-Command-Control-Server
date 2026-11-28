@@ -38,6 +38,32 @@ class ObservationJobs:
             db.execute("""CREATE TABLE IF NOT EXISTS jobs (
                 id TEXT PRIMARY KEY, capability TEXT NOT NULL, state TEXT NOT NULL,
                 created REAL NOT NULL, updated REAL NOT NULL, result TEXT)""")
+            # Lifecycle metadata is committed atomically with the job transition.
+            # No command output, credentials or request bodies enter this feed.
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS event_feed (
+                    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                    job_id TEXT NOT NULL, capability TEXT NOT NULL,
+                    state TEXT NOT NULL, recorded REAL NOT NULL);
+                CREATE TABLE IF NOT EXISTS feed_identity (
+                    singleton INTEGER PRIMARY KEY CHECK(singleton=1), id TEXT NOT NULL);
+                CREATE TRIGGER IF NOT EXISTS nr_job_insert AFTER INSERT ON jobs
+                BEGIN
+                    INSERT INTO event_feed(job_id, capability, state, recorded)
+                    VALUES (NEW.id, NEW.capability, NEW.state, NEW.updated);
+                    DELETE FROM event_feed WHERE seq <=
+                        (SELECT max(seq)-512 FROM event_feed);
+                END;
+                CREATE TRIGGER IF NOT EXISTS nr_job_transition AFTER UPDATE OF state ON jobs
+                WHEN OLD.state <> NEW.state
+                BEGIN
+                    INSERT INTO event_feed(job_id, capability, state, recorded)
+                    VALUES (NEW.id, NEW.capability, NEW.state, NEW.updated);
+                    DELETE FROM event_feed WHERE seq <=
+                        (SELECT max(seq)-512 FROM event_feed);
+                END;
+            """)
+            db.execute("INSERT OR IGNORE INTO feed_identity VALUES (1, ?)", (str(uuid.uuid4()),))
             # A previous process may have executed the request before it stopped.
             # Never silently replay work after a restart.
             db.execute("UPDATE jobs SET state='interrupted', updated=? WHERE state IN ('queued','running')", (time.time(),))
@@ -111,6 +137,23 @@ class ObservationJobs:
         with self.connect() as db:
             rows = db.execute("SELECT id, capability, state, created, updated FROM jobs ORDER BY updated DESC LIMIT 50").fetchall()
         return [dict(id=row[0], capability=row[1], state=row[2], created=row[3], updated=row[4]) for row in rows]
+
+    def events(self, after: int) -> dict:
+        if type(after) is not int or not 0 <= after <= 2**63 - 1:
+            raise ValueError("invalid event cursor")
+        with self.connect() as db:
+            db.execute("BEGIN")
+            identity = db.execute("SELECT id FROM feed_identity WHERE singleton=1").fetchone()[0]
+            minimum, maximum = db.execute("SELECT min(seq), max(seq) FROM event_feed").fetchone()
+            minimum, maximum = minimum or 0, maximum or 0
+            reset = after > maximum or (minimum > 0 and after < minimum - 1)
+            cursor = minimum - 1 if reset and minimum else (0 if reset else after)
+            rows = db.execute(
+                "SELECT seq, job_id, capability, state, recorded FROM event_feed WHERE seq>? ORDER BY seq LIMIT 65",
+                (cursor,)).fetchall()
+        result = [dict(seq=r[0], job_id=r[1], capability=r[2], state=r[3], recorded=r[4]) for r in rows[:64]]
+        return dict(feed_id=identity, reset=reset, more=len(rows) > 64,
+                    next_cursor=result[-1]["seq"] if result else cursor, events=result)
 
     def cancel(self, ident: str) -> dict:
         ident = str(uuid.UUID(ident))
