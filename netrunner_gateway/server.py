@@ -22,6 +22,10 @@ CAPABILITIES = {
     "container.list": ("container", "list"),
     "toolchain.status": ("toolchain", "status"),
     "security.status": ("security", "status"),
+    "backup.status": ("backup", "status"),
+    "storage.mounts": ("storage", "mounts"),
+    "storage.devices": ("storage", "devices"),
+    "package.list": ("package", "list"),
 }
 
 
