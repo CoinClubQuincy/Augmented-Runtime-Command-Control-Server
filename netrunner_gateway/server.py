@@ -90,6 +90,15 @@ def handler_for(token: str, session_file: Path, executor=observe, jobs=None):
         def do_GET(self):
             if not self.authenticated():
                 return self.reply(401, {"schema": SCHEMA, "ok": False})
+            if jobs is not None and self.path.startswith("/v1/events/"):
+                cursor = self.path.removeprefix("/v1/events/")
+                if not cursor.isascii() or not cursor.isdecimal() or len(cursor) > 19:
+                    return self.reply(400, {"schema": SCHEMA, "ok": False})
+                try:
+                    feed = jobs.events(int(cursor))
+                except ValueError:
+                    return self.reply(400, {"schema": SCHEMA, "ok": False})
+                return self.reply(200, {"schema": SCHEMA, "ok": True, **feed})
             if jobs is not None and self.path == "/v1/jobs":
                 return self.reply(200, {"schema": SCHEMA, "ok": True, "jobs": jobs.recent()})
             if jobs is not None and self.path.startswith("/v1/jobs/"):
