@@ -88,6 +88,29 @@ class ObservationJobTests(unittest.TestCase):
         self.assertEqual(rows[0]["state"], "succeeded")
         self.assertNotIn("result", rows[0])
 
+    def test_event_feed_persists_and_resumes(self):
+        ident = str(uuid.uuid4())
+        self.jobs.submit("system.status", ident)
+        self.assertTrue(self.started.wait(2))
+        first = self.jobs.events(0)
+        self.assertEqual([r["state"] for r in first["events"]], ["queued", "running"])
+        self.release.set()
+        self.wait_for(ident, "succeeded")
+        second = self.jobs.events(first["next_cursor"])
+        self.assertEqual([r["state"] for r in second["events"]], ["succeeded"])
+        self.assertNotIn("result", second["events"][0])
+        self.jobs.close()
+        self.jobs = ObservationJobs(self.directory, self.executor, Path("unused"))
+        self.assertEqual(self.jobs.events(0)["feed_id"], first["feed_id"])
+        self.assertEqual(self.jobs.events(second["next_cursor"])["events"], [])
+
+    def test_event_cursor_reset_and_validation(self):
+        self.assertTrue(self.jobs.events(999)["reset"])
+        self.assertEqual(self.jobs.events(999)["next_cursor"], 0)
+        for invalid in (-1, True, 2**63):
+            with self.assertRaises(ValueError):
+                self.jobs.events(invalid)
+
     def test_receipt_mismatch_fails(self):
         self.jobs.close()
         self.jobs = ObservationJobs(self.directory, lambda *_: {"schema": "arc.result/v1", "ok": True,
