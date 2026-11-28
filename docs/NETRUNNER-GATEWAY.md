@@ -24,3 +24,7 @@ Run `python3 -m netrunner_gateway.check` locally on Arc to check the registry co
 ## Job dashboard support
 
 Authenticated GET /v1/jobs returns up to 50 recent job metadata rows when the optional queue is enabled. Individual job results still require the job ID. The client can poll this endpoint in the foreground; this is not streaming telemetry or arbitrary command execution. A sixth job lifecycle test covers metadata-only listing. New changes require the owner's local test and registry checks; no deployment has occurred.
+
+## Durable lifecycle event feed
+
+When the optional jobs database is enabled, GET /v1/events/<nonnegative decimal cursor> returns authenticated bounded job state metadata. SQLite triggers record insert and state transitions atomically with job changes; no command output or credentials enter the feed. The server retains 512 events, returns at most 64 per response, provides a persistent feed UUID, a reset flag for invalidated cursors, and a next cursor. This is incremental polling, not raw process output streaming. NetRunner detects feed changes and resets its foreground view. New unit/HTTP protocol tests are authored and require local execution. Arc does not advertise itself automatically: an owner-configured LAN DNS-SD advertisement for _netrunner-arc._tcp may announce the trusted TLS proxy, but discovery never constitutes pairing or authentication.
