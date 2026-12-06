@@ -1,12 +1,26 @@
-# Arc Spine
+# ARC — Augmented Runtime Command & Control
 
+**Make complex computational systems legible, governable and automatable.**
+
+ARC is designed to be the persistent operational environment behind the conversation. Intelligence providers such as ChatGPT, Claude, Codex and local models are intended to participate in ARC without owning the lifetime of the work. Objectives, graph state, authority and verification evidence belong to ARC. Authorized deterministic operations should be able to continue after an AI client disconnects, while model-dependent operations require an available authorized model. A powered-off local host cannot execute; recovery requires durable checkpoints and a restarted runtime.
+
+## Start here
+
+- [Try seven portable persistent graph demonstrations](docs/PORTFOLIO-GRAPH-QUICKSTART.md) — fixture prototype, no credentials or live providers.
+- [Explore the command architecture](docs/CLI-ARCHITECTURE.md).
+- [Understand the Factory OS](docs/FACTORY-OS.md) and [Library of Alexandria](docs/LIBRARY-OF-ALEXANDRIA.md).
+- [Review execution evidence and unresolved work](docs/RECONCILIATION.md).
+
+Desktop packaging, general graph execution through the real dispatcher, production MCP, model switching, and remote access are not certified in this snapshot.
+
+## The governed command spine
 `arc` is the governed command spine for the box. `jr` is Junior's focused view over the
 same registry, dispatcher, policy engine, transactional ledger, and provider graph. The
 implementation follows the live-system [audit](docs/SYSTEM-AUDIT.md), frozen
 [architecture](docs/CLI-ARCHITECTURE.md), and explicit [reconciliation ledger](docs/RECONCILIATION.md).
 
 Current local coverage: 705 commands across 54 whole-box computational surface classes and
-all 18 audited server subsystems: 597 operational, 50 experimental behind full policy gates,
+all 18 audited server subsystems: 611 operational (registry classification, not runtime certification), 50 experimental behind full policy gates,
 and 44 explicitly planned. The live asset audit covers 66 managed Arc/Junior executables,
 seven filesystem roots, two repositories with 22 package manifests, six endpoint profiles,
 all systemd unit classes, and Docker/LXD/Podman/Kubernetes/libvirt/model-runtime objects.
