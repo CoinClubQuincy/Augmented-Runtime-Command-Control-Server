@@ -17,7 +17,7 @@ ARC is built around one distinction: **intelligence is not authority, and a succ
 
 [Understand the project](#what-is-arc) · [Try the demonstration](#five-minute-demonstration) · [Graph-loop demos](#graph-loop-demonstration-catalog) · [Explore the architecture](#system-architecture) · [Read the documentation](#documentation-atlas) · [Ask an AI about ARC](#understand-arc-with-an-llm)
 
-> **Release status:** This repository contains the command spine and associated implementations and engineering records. Some integrations depend on the original host environment. The portable demo described below is synthetic, not a live-runtime certification. Explicit reuse licensing and independently reproduced release evidence remain separate acceptance gates.
+> **Release status:** This repository contains the command spine and associated implementations and engineering records. Some integrations depend on the original host environment. The portable demo described below is synthetic, not a live-runtime certification. ARC is licensed under Apache-2.0; independently reproduced release evidence remains a separate acceptance gate.
 
 ## Table of contents
 
@@ -645,13 +645,13 @@ The release priorities are portable installation, genuine dispatcher demonstrati
 
 **Does the demo use actual infrastructure?** No. The original demonstration is synthetic; the seven portable graphs execute bounded data operations in an isolated SQLite fixture, not live infrastructure.
 
-**Is ARC open source?** Public visibility is confirmed; explicit reuse terms must be established before asserting an open-source license.
+**Is ARC open source?** Yes. ARC is released under the Apache License 2.0. Open source does not mean production-certified; see [capabilities and maturity](#capabilities-and-maturity).
 
 ## Contributing, support, and licensing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for development conventions and [SECURITY.md](SECURITY.md) for security issues. For normal bugs, use the repository's issue tracker if enabled; include the commit, environment, minimal reproduction and redacted evidence. No response-time commitment is made.
 
-No license is selected in this candidate. See [licensing status](docs/portfolio/LICENSING.md) for the maintainer's decision gate. Review applicable third-party terms before distributing dependencies or acquired artifacts.
+ARC is licensed under the [Apache License 2.0](LICENSE), which includes an express patent grant; see [NOTICE](NOTICE) and [licensing](docs/portfolio/LICENSING.md). Contributions are accepted under the same license. Third-party dependencies and artifacts the Library acquires keep their own terms; review them before redistributing.
 
 ARC's central goal is to make complex computational systems understandable, accountable and capable of being operated deliberately by people and machines together.
 
@@ -948,7 +948,7 @@ The fixture gateway is a separate local-only evaluator, not a production gateway
 | Continuous objectives | Fixture worker | Persistent recurrence, event triggers, leases, budgets, pause/resume, retries, notifications and scheduling |
 | Macro graph | Documented objective-to-capability ontology and deterministic fixture loop | Dynamic planning, cross-domain capability composition and bounded feedback through native authority |
 | Security | Existing policy and integrity source; fixture negative tests | Public exposure review, full secret-history scan, dependency audit, independent adversarial testing |
-| Public release | Review branch, docs and source | License decision, clean machine tests, CI results, reviewed PR and verified release |
+| Public release | Apache-2.0 license, docs and source on `main`; CI on `main` | Clean machine tests, full secret-history scan, reviewed release notes and a verified tagged release |
 
 Do not mark a feature complete because a registry entry, design diagram, fixture test or provider return exists. Record the exact commit, test environment, observed outcome and limitations.
 
@@ -957,9 +957,28 @@ Do not mark a feature complete because a registry entry, design diagram, fixture
 
 ## Source: docs/portfolio/LICENSING.md
 
-# Licensing decision required
+# Licensing
 
-Public repository visibility is not permission to reuse, modify or redistribute. No root license was present at inspection. The maintainer must explicitly choose and approve licensing terms after reviewing third-party dependency and asset obligations. Do not assert OSI-approved open-source status or select a license by default. Documentation and code in this review branch are not a legal determination.
+ARC is licensed under the **Apache License, Version 2.0**. The maintainer approved this on 2026-12-06. The full text is in [LICENSE](../../LICENSE) and attribution is in [NOTICE](../../NOTICE).
+
+## What this means
+
+- You may use, modify and redistribute ARC, including commercially, under the terms of the license.
+- The license includes an express patent grant from contributors. That grant terminates for anyone who brings patent litigation alleging that ARC infringes.
+- Redistributions must keep the LICENSE and NOTICE files and state significant changes.
+- There is no warranty. A permissive license does not certify that any capability is production-ready; see the [roadmap](ROADMAP.md) and [verification](VERIFICATION.md).
+
+## Contributions
+
+Contributions are accepted under Apache-2.0 (inbound = outbound, section 5 of the license). Do not contribute code or documents you are not entitled to license this way.
+
+## Third-party material
+
+Dependencies installed separately (for example the desktop build tooling in `requirements-desktop-build.txt`), model weights, provider SDKs and any artifact acquired by the Library keep their own licenses. Check those terms before redistributing them alongside ARC.
+
+## Sibling project
+
+[NetRunner](https://github.com/CoinClubQuincy/Netrunner), the mobile client, is also Apache-2.0 (a fork of PhoneClaw).
 
 
 ---
@@ -990,7 +1009,7 @@ These tests exercise the fixture profile, not the entire ARC production estate. 
 | Desktop | Clean macOS, Windows and Linux launch and installer; accessibility, no hidden data transfer, explicit runtime shutdown |
 | MCP | Real protocol handshake, scoped discovery, invocation and negative authorization tests |
 | Security | Exposure, dependency, secret-history and adversarial reviews |
-| Release | Approved licensing, reviewed diff, CI evidence and no production deployment without explicit authorization |
+| Release | Apache-2.0 license (approved 2026-12-06), reviewed diff, CI evidence and no production deployment without explicit authorization |
 
 ## LLM rubric
 

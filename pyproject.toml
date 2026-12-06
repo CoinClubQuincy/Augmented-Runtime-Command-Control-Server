@@ -7,6 +7,7 @@ name = "arc-spine"
 version = "0.5.0"
 description = "Unified command spine for Arc and Junior"
 requires-python = ">=3.10"
+license = {text = "Apache-2.0"}
 
 [project.scripts]
 arc = "arc_cli.cli:arc_main"

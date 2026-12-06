@@ -1,0 +1,9 @@
+ARC — Augmented Runtime Command & Control
+Copyright 2026 Quincy Jones and ARC contributors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Third-party components that are installed separately (for example the
+desktop build tooling listed in requirements-desktop-build.txt, model
+runtimes, and any artifacts acquired by the Library) remain under their own
+licenses and are not covered by this NOTICE.

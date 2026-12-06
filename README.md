@@ -8,7 +8,7 @@ ARC is built around one distinction: **intelligence is not authority, and a succ
 
 [Understand the project](#what-is-arc) · [Try the demonstration](#five-minute-demonstration) · [Graph-loop demos](#graph-loop-demonstration-catalog) · [Explore the architecture](#system-architecture) · [Read the documentation](#documentation-atlas) · [Ask an AI about ARC](#understand-arc-with-an-llm)
 
-> **Release status:** This repository contains the command spine and associated implementations and engineering records. Some integrations depend on the original host environment. The portable demo described below is synthetic, not a live-runtime certification. Explicit reuse licensing and independently reproduced release evidence remain separate acceptance gates.
+> **Release status:** This repository contains the command spine and associated implementations and engineering records. Some integrations depend on the original host environment. The portable demo described below is synthetic, not a live-runtime certification. ARC is licensed under Apache-2.0; independently reproduced release evidence remains a separate acceptance gate.
 
 ## Table of contents
 
@@ -636,12 +636,12 @@ The release priorities are portable installation, genuine dispatcher demonstrati
 
 **Does the demo use actual infrastructure?** No. The original demonstration is synthetic; the seven portable graphs execute bounded data operations in an isolated SQLite fixture, not live infrastructure.
 
-**Is ARC open source?** Public visibility is confirmed; explicit reuse terms must be established before asserting an open-source license.
+**Is ARC open source?** Yes. ARC is released under the Apache License 2.0. Open source does not mean production-certified; see [capabilities and maturity](#capabilities-and-maturity).
 
 ## Contributing, support, and licensing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for development conventions and [SECURITY.md](SECURITY.md) for security issues. For normal bugs, use the repository's issue tracker if enabled; include the commit, environment, minimal reproduction and redacted evidence. No response-time commitment is made.
 
-No license is selected in this candidate. See [licensing status](docs/portfolio/LICENSING.md) for the maintainer's decision gate. Review applicable third-party terms before distributing dependencies or acquired artifacts.
+ARC is licensed under the [Apache License 2.0](LICENSE), which includes an express patent grant; see [NOTICE](NOTICE) and [licensing](docs/portfolio/LICENSING.md). Contributions are accepted under the same license. Third-party dependencies and artifacts the Library acquires keep their own terms; review them before redistributing.
 
 ARC's central goal is to make complex computational systems understandable, accountable and capable of being operated deliberately by people and machines together.
