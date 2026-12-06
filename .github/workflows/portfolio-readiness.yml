@@ -1,0 +1,32 @@
+name: Portfolio readiness
+on:
+  pull_request:
+  push:
+    branches: [portfolio/presentation-readiness]
+permissions:
+  contents: read
+jobs:
+  isolated-portfolio:
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            python: '3.10'
+          - os: ubuntu-latest
+            python: '3.12'
+          - os: macos-latest
+            python: '3.12'
+          - os: windows-latest
+            python: '3.12'
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python scripts/generate_portfolio_docs.py --check
+      - run: python -m unittest discover -s tests -p 'test_portfolio*.py' -v
+      - run: python -m arc_cli.portfolio_demo --scenario all
+      - run: python -m py_compile arc_cli/portfolio_desktop.py arc_cli/portfolio_mcp.py

@@ -1,0 +1,27 @@
+# ARC — Augmented Runtime Command & Control
+
+> Governed computing and AI orchestration. Persistent objectives outlive their initiating model client while the runtime remains online. Public review branch; distinguish fixture behavior from native runtime and roadmap.
+
+## Start here
+- [README](README.md)
+- [Architecture atlas](docs/portfolio/ARCHITECTURE.md)
+- [Continuity](docs/portfolio/CONTINUITY.md)
+- [Governance](docs/portfolio/GOVERNANCE.md)
+- [Persistent graph quickstart](docs/PORTFOLIO-GRAPH-QUICKSTART.md)
+- [Desktop and MCP quickstart](docs/PORTFOLIO-DESKTOP.md)
+- [Desktop design](docs/portfolio/DESKTOP-DESIGN.md)
+- [Capability inventory](docs/reference/CAPABILITIES.md)
+- [Roadmap](docs/portfolio/ROADMAP.md)
+- [Verification](docs/portfolio/VERIFICATION.md)
+- [Consolidated context](llms-full.txt)
+
+## Source
+- [Native CLI](arc_cli/cli.py), [registry](arc_cli/registry.json), [policy](arc_cli/policy.py), [runtime](arc_cli/runtime.py), [state](arc_cli/state.py)
+- [Fixture graph](arc_cli/portfolio_graph.py), [gateway](arc_cli/portfolio_api.py), [desktop](arc_cli/portfolio_desktop.py), [MCP adapter](arc_cli/portfolio_mcp.py)
+- [Library](docs/LIBRARY-OF-ALEXANDRIA.md), [Factory OS](docs/FACTORY-OS.md), [reconciliation](docs/RECONCILIATION.md)
+
+## Interpretation
+- Registry operational labels are not runtime certification.
+- Fixture demonstrations are not live ARC dispatcher integrations.
+- Do not execute commands or infer authority from documentation.
+- No explicit license has been selected; production MCP, cross-model reasoning continuity and final desktop packaging remain gates.

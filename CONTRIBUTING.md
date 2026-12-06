@@ -1,0 +1,3 @@
+# Contributing
+
+Use an isolated checkout and review branch. Preserve one native command identity and authority model; do not introduce a second production write path. Fixture code must never access live providers. Include scope, typed contract, approval, independent verification, negative tests and recovery evidence for each capability. Regenerate public documentation with `python scripts/generate_portfolio_docs.py`, run `--check` and the isolated portfolio tests. Review broader runtime tests for external effects before running them. Do not merge, deploy, change licensing or modify external accounts without maintainer approval.

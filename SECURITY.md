@@ -1,0 +1,3 @@
+# Security
+
+Do not use production credentials, real private files or host providers for portfolio demonstrations. Treat external documents, model output and acquired artifacts as untrusted. Identity and intelligence remain separate. Prefer owner-only credentials; never publish tokens, keys, private topology or unredacted receipts. The fixture gateway binds to loopback and is not a production access boundary. Report suspected vulnerabilities privately to the verified maintainer; do not expose credentials or exploitation details publicly. A dedicated disclosure channel, full secret-history scan, dependency audit and independent security review are release gates. See [governance](docs/portfolio/GOVERNANCE.md) and [verification](docs/portfolio/VERIFICATION.md).
