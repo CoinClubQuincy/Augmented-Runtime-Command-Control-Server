@@ -91,12 +91,19 @@ def verify(name, source, result):
 
 class Store:
     """Atomic fixture state, exact plan approval and append-only event chain."""
-    def __init__(self, path):
+    def __init__(self, path, *, initialize=True):
         self.db = sqlite3.connect(path, timeout=10, isolation_level=None)
         self.db.row_factory = sqlite3.Row
-        self.db.execute('PRAGMA journal_mode=WAL')
-        self.db.executescript('''CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, name TEXT NOT NULL, plan TEXT NOT NULL, plan_hash TEXT NOT NULL, cursor INTEGER NOT NULL, status TEXT NOT NULL, source TEXT NOT NULL, output TEXT, approval TEXT, created REAL NOT NULL);
+        self.db.execute('PRAGMA busy_timeout=10000')
+        if not initialize:
+            return
+        try:
+            self.db.execute('PRAGMA journal_mode=WAL')
+            self.db.executescript('''CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, name TEXT NOT NULL, plan TEXT NOT NULL, plan_hash TEXT NOT NULL, cursor INTEGER NOT NULL, status TEXT NOT NULL, source TEXT NOT NULL, output TEXT, approval TEXT, created REAL NOT NULL);
         CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT, run TEXT NOT NULL, node TEXT NOT NULL, payload TEXT NOT NULL, previous TEXT, hash TEXT NOT NULL);''')
+        except BaseException:
+            self.db.close()
+            raise
 
     def close(self):
         self.db.close()

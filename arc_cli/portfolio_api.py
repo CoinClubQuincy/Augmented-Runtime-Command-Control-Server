@@ -41,20 +41,23 @@ class Gateway(ThreadingHTTPServer):
         if client == operator or min(len(client), len(operator)) < 32:
             raise ValueError('separate client and operator credentials are required')
         self.db = db; self.client_token = client; self.operator_token = operator
-        self.stopping = threading.Event(); self.worker_state = 'starting'
+        self.stopping = threading.Event(); self.worker_ready = threading.Event(); self.worker_state = 'starting'; self.worker_error = None
+        # Initialize WAL and schema before accepting concurrent requests.
+        initial = Store(db); initial.close()
         super().__init__(('127.0.0.1', port), Handler)
 
     def worker(self):
         store = None
         try:
-            store = Store(self.db); self.worker_state = 'running'
+            store = Store(self.db, initialize=False); self.worker_state = 'running'; self.worker_ready.set()
             while not self.stopping.is_set():
                 store.tick(); self.stopping.wait(0.3)
             self.worker_state = 'stopped'
-        except Exception:
-            # Fail closed. No blind retry or false liveness claim.
-            self.worker_state = 'failed'
+        except Exception as exc:
+            # Fail closed; expose only the exception class, not sensitive paths.
+            self.worker_error = type(exc).__name__; self.worker_state = 'failed'
         finally:
+            self.worker_ready.set()
             if store is not None: store.close()
 
 
@@ -93,9 +96,9 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path
         if urlsplit(path).query or urlsplit(path).fragment:
             self.reply(400, {'error':'query not supported'}); return
-        store = Store(self.server.db)
+        store = Store(self.server.db, initialize=False)
         try:
-            if not write and path == '/v1/health': out = {'profile':'fixture-only','role':role,'worker':self.server.worker_state}
+            if not write and path == '/v1/health': out = {'profile':'fixture-only','role':role,'worker':self.server.worker_state,'worker_error':self.server.worker_error}
             elif not write and path == '/v1/catalog': out = {name:graph(name) for name in CATALOG}
             elif not write and path == '/v1/runs': out = store.list()
             elif write and path == '/v1/runs':
@@ -131,6 +134,9 @@ class Handler(BaseHTTPRequestHandler):
 def serve(db, client, operator, port):
     with Gateway(db,client,operator,port) as server:
         worker = threading.Thread(target=server.worker,daemon=True); worker.start()
+        if not server.worker_ready.wait(10) or server.worker_state != 'running':
+            server.stopping.set(); worker.join(timeout=10)
+            raise RuntimeError('fixture worker failed to initialize')
         try: server.serve_forever(poll_interval=0.2)
         finally: server.stopping.set(); worker.join(timeout=10)
 
