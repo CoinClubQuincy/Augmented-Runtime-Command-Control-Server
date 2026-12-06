@@ -1,0 +1,2 @@
+# Preserve the canonical registry byte fingerprint on every checkout.
+arc_cli/registry.json text eol=lf
