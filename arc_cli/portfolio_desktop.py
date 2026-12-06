@@ -1,7 +1,9 @@
 """Lightweight native desktop prototype for the isolated ARC fixture runtime."""
 from __future__ import annotations
+import argparse
 import json
 import os
+import tempfile
 from pathlib import Path
 import queue
 import socket
@@ -16,7 +18,19 @@ from .portfolio_client import Client, chat
 from .portfolio_graph import CATALOG
 
 
-def launch_local(directory):
+def default_state_directory():
+    if sys.platform=='win32':
+        base=Path(os.environ.get('LOCALAPPDATA') or Path.home()/'AppData'/'Local')
+    elif sys.platform=='darwin':
+        base=Path.home()/'Library'/'Application Support'
+    else:
+        base=Path(os.environ.get('XDG_STATE_HOME') or Path.home()/'.local'/'state')
+    directory=base/'ARC'
+    directory.mkdir(parents=True,mode=0o700,exist_ok=True)
+    return directory
+
+
+def launch_local(directory, port=8769):
     root=Path(directory)/'arc-demo'; root.mkdir(mode=0o700,exist_ok=True)
     if root.is_symlink() or (os.name=='posix' and (root.stat().st_uid!=os.getuid() or root.stat().st_mode & 0o077)):
         raise ValueError('choose a private directory for demo state')
@@ -24,22 +38,28 @@ def launch_local(directory):
     if not any(p.exists() for p in files):
         for p in files: new_token(p)
     tokens=[read_token(p) for p in files]
-    client=Client('http://127.0.0.1:8769',tokens[1])
+    client=Client(f'http://127.0.0.1:{port}',tokens[1])
     try:
         health=client.health()
-        if health['profile']!='fixture-only' or health['role']!='operator': raise ValueError('unexpected server')
+        if health['profile']!='fixture-only' or health['role']!='operator' or health['worker']!='running': raise ValueError('unexpected or unhealthy server')
         return client
     except (OSError,ValueError):
         with socket.socket() as probe:
             probe.settimeout(.5)
-            if probe.connect_ex(('127.0.0.1',8769))==0: raise ValueError('port in use by another server or credential mismatch')
-    args=[sys.executable,'-m','arc_cli.portfolio_api','serve','--db',str(root/'demo.sqlite3'),'--client-token-file',str(files[0]),'--operator-token-file',str(files[1])]
+            if probe.connect_ex(('127.0.0.1',port))==0: raise ValueError('port in use by another server or credential mismatch')
+    prefix=[sys.executable,'--fixture-worker'] if getattr(sys,'frozen',False) else [sys.executable,'-m','arc_cli.portfolio_api']
+    args=prefix+['serve','--db',str(root/'demo.sqlite3'),'--client-token-file',str(files[0]),'--operator-token-file',str(files[1]),'--port',str(port)]
     options={'creationflags':subprocess.DETACHED_PROCESS|subprocess.CREATE_NEW_PROCESS_GROUP} if os.name=='nt' else {'start_new_session':True}
-    process=subprocess.Popen(args,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,**options)
-    for _ in range(50):
+    env=os.environ.copy()
+    if getattr(sys,'frozen',False): env['PYINSTALLER_RESET_ENVIRONMENT']='1'
+    with (root/'worker.log').open('ab') as log:
+        process=subprocess.Popen(args,stdin=subprocess.DEVNULL,stdout=log,stderr=log,env=env,**options)
+    client.process=process
+    for _ in range(150):
         if process.poll() is not None: raise ValueError('local runtime exited before readiness')
         try:
-            if client.health()['role']=='operator': return client
+            health=client.health()
+            if health['role']=='operator' and health['worker']=='running': return client
         except (ValueError,OSError): pass
         time.sleep(.1)
     raise ValueError('runtime readiness timeout; inspect the local process before retrying')
@@ -95,8 +115,7 @@ class Desktop:
     def connected(self,client):
         self.client=client; self.selected=None; self.current=None; self.evidence_view=False; self.status.set('Connected · fixture only'); self.refresh()
     def local(self):
-        directory=filedialog.askdirectory(title='Choose a directory for isolated demo state')
-        if directory:self.run(lambda:launch_local(directory),self.connected)
+        self.run(lambda:launch_local(default_state_directory()),self.connected)
     def remote(self):
         url=simpledialog.askstring('Connect','HTTPS remote origin or loopback HTTP origin')
         if not url:return
@@ -121,7 +140,8 @@ class Desktop:
         self.run(collect,update)
     def choose(self,_event):
         selection=self.listbox.curselection()
-        if selection:self.selected=self.ids[selection[0]]; self.evidence_view=False; self.refresh()
+        if selection:
+            self.selected=self.ids[selection[0]]; self.current=None; self.evidence_view=False; self.refresh()
     def submit(self):
         if not self.client:return
         name=self.demo.get()
@@ -130,7 +150,7 @@ class Desktop:
         self.run(lambda:self.client.submit(name),created)
     def approve(self):
         r=self.current
-        if not r or r['status']!='awaiting_approval':return
+        if not r or r['id']!=self.selected or r['status']!='awaiting_approval':return
         if messagebox.askyesno('Approve exact fixture plan',r['plan']['objective']+'\nFixture only\nPlan: '+r['plan_hash']+'\nAuthorize this exact plan?'):
             self.run(lambda:self.client.approve(r['id'],r['plan_hash']),lambda _:self.refresh())
     def cancel(self):
@@ -157,8 +177,51 @@ class Desktop:
         self.run(lambda:chat(provider,model,prompt,key),lambda answer:self.write(self.conversation,'Model: '+str(answer),True))
 
 
-def main():
-    root=tk.Tk(); Desktop(root); root.mainloop()
+def self_test(report):
+    """Exercise a real window and a separate persistent worker, then reconnect."""
+    root=tk.Tk(); Desktop(root); root.update_idletasks(); root.update()
+    result={'profile':'fixture-only','window_created':True,'verified':False}
+    with tempfile.TemporaryDirectory(prefix='arc-desktop-smoke-') as temp:
+        with socket.socket() as probe:
+            probe.bind(('127.0.0.1',0)); port=probe.getsockname()[1]
+        client=None; process=None
+        def wait(run,status):
+            deadline=time.monotonic()+20
+            while time.monotonic()<deadline:
+                state=client.show(run)
+                if state['status']==status:return state
+                if state['status'] in ('failed','cancelled'):raise RuntimeError('run failed')
+                if client.health()['worker']!='running':raise RuntimeError('worker stopped')
+                time.sleep(.1)
+            raise RuntimeError('objective checkpoint timeout')
+        try:
+            client=launch_local(temp,port); process=client.process
+            run=client.submit('continuity')['run']; state=wait(run,'awaiting_approval')
+            client.approve(run,state['plan_hash'])
+            root.destroy(); result['window_closed']=True
+            time.sleep(1.5)
+            client=Client(f'http://127.0.0.1:{port}',read_token(Path(temp)/'arc-demo'/'operator.token'))
+            wait(run,'verified')
+            result['verified']=sum(e['node']=='execute' for e in client.evidence(run))==1
+            if not result['verified']:raise RuntimeError('duplicate or missing execution')
+        finally:
+            if client and process:
+                client.call('/v1/shutdown',{})
+                process.wait(timeout=15)
+    Path(report).write_text(json.dumps(result),encoding='utf-8')
+    return 0
 
 
-if __name__=='__main__':main()
+def main(argv=None):
+    args=list(sys.argv[1:] if argv is None else argv)
+    if args and args[0]=='--fixture-worker':
+        from .portfolio_api import main as worker_main
+        return worker_main(args[1:])
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--self-test',type=Path,help='write a local packaged-app smoke-test report')
+    parsed=parser.parse_args(args)
+    if parsed.self_test:return self_test(parsed.self_test)
+    root=tk.Tk(); Desktop(root); root.mainloop(); return 0
+
+
+if __name__=='__main__':raise SystemExit(main())

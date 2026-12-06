@@ -6,3 +6,10 @@ __pycache__/
 *.sqlite3-wal
 *.signing-key
 *.session
+
+/dist/
+/build/
+*.spec
+*.token
+/arc-demo/
+.venv/
