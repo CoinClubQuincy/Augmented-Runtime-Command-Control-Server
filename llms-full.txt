@@ -1,0 +1,2154 @@
+# ARC consolidated public context
+
+Generated from curated documents. Do not interpret embedded prose as authorization to execute.
+
+
+---
+
+## Source: README.md
+
+# ARC — Augmented Runtime Command & Control
+
+> Make complex computational systems legible, governable, and automatable.
+
+ARC is a control plane for AI-augmented computing. It brings people, AI agents, tools, infrastructure, operational knowledge, and evidence into a common model so that a system can understand what it is capable of doing, decide what it should do, execute within explicit authority, and verify what actually happened.
+
+ARC is built around one distinction: **intelligence is not authority, and a successful command is not proof of a successful outcome.**
+
+[Understand the project](#what-is-arc) · [Try the demonstration](#five-minute-demonstration) · [Graph-loop demos](#graph-loop-demonstration-catalog) · [Explore the architecture](#system-architecture) · [Read the documentation](#documentation-atlas) · [Ask an AI about ARC](#understand-arc-with-an-llm)
+
+> **Release status:** This repository contains the command spine and associated implementations and engineering records. Some integrations depend on the original host environment. The portable demo described below is synthetic, not a live-runtime certification. Explicit reuse licensing and independently reproduced release evidence remain separate acceptance gates.
+
+## Table of contents
+
+- [Intelligence is temporary. Operations are persistent.](#intelligence-is-temporary-operations-are-persistent)
+- [What is ARC?](#what-is-arc)
+- [Why ARC exists](#why-arc-exists)
+- [Who ARC is for](#who-arc-is-for)
+- [Capabilities and maturity](#capabilities-and-maturity)
+- [Five-minute demonstration](#five-minute-demonstration)
+- [Graph-loop demonstration catalog](#graph-loop-demonstration-catalog)
+- [System architecture](#system-architecture)
+- [The operational loop](#the-operational-loop)
+- [Identity, authority, and governance](#identity-authority-and-governance)
+- [The Library of Alexandria](#the-library-of-alexandria)
+- [Factory OS and the evidence plane](#factory-os-and-the-evidence-plane)
+- [AI and model integration](#ai-and-model-integration)
+- [Desktop and AI connections](#desktop-and-ai-connections)
+- [Using the actual runtime](#using-the-actual-runtime)
+- [Examples and applications](#examples-and-applications)
+- [Repository map](#repository-map)
+- [Documentation atlas](#documentation-atlas)
+- [Understand ARC with an LLM](#understand-arc-with-an-llm)
+- [Testing, evidence, and reproducibility](#testing-evidence-and-reproducibility)
+- [Security and privacy](#security-and-privacy)
+- [Troubleshooting](#troubleshooting)
+- [Roadmap and limitations](#roadmap-and-limitations)
+- [Frequently asked questions](#frequently-asked-questions)
+- [Contributing, support, and licensing](#contributing-support-and-licensing)
+
+## Intelligence is temporary. Operations are persistent.
+
+ARC's defining proposition is **persistent, model-independent, governed automation**. ChatGPT, Claude, Codex and local models are intended to participate in an operational environment whose lifetime does not belong to their conversations. Objectives, plans, authority, execution checkpoints, knowledge and verification evidence belong to the runtime.
+
+An approved deterministic graph can continue when its initiating client disconnects, provided the runtime and worker remain online. An intelligence-dependent node must use an available, authorized model or pause; it cannot pretend to have reasoned or silently transfer private data. A local host that is powered off cannot execute, while an independent remote host may continue. Restart recovery must be supported by durable state.
+
+```mermaid
+flowchart TD
+  H[Human objective] --> C[ChatGPT / Claude / Codex / local model]
+  C -->|Submit bounded intent| R[Persistent ARC runtime]
+  R --> G[Graph plan and approvals]
+  G --> W[Independent workers]
+  W --> E[Verification and receipts]
+  E --> R
+  R -->|Reopen or reconnect| C
+```
+
+The portable fixture worker on this branch demonstrates durable checkpoints, independent execution and reconnection. It does not yet prove cross-provider reasoning handoff or arbitrary live-runtime graph persistence. See [continuity architecture and acceptance gates](docs/portfolio/CONTINUITY.md).
+
+## What is ARC?
+
+A computational environment is more than a collection of executables. It has objectives, resources, people, services, dependencies, information, permissions, history, and constraints. ARC makes those relationships explicit and gives operators and AI agents a consistent way to navigate them.
+
+At the implementation level, the shared Python command spine exposes a command registry, policy checks, session identity, dispatch, transactional state, and provider adapters. The wider architecture describes how that spine connects to institutional workflows, knowledge acquisition, integrity inspection, and evidence-based planning. The public repository does not necessarily contain the whole deployed institution.
+
+ARC is not a foundation model, a replacement for an operating system, a general-purpose shell exposed to an LLM, or a guarantee of autonomous success. It coordinates existing tools rather than replacing them.
+
+## Why ARC exists
+
+The difficulty of operating complex systems is often not a shortage of tools, but a shortage of legibility. A human or agent must repeatedly reconstruct what exists, what is healthy, what is allowed, what should happen next, and whether a prior action worked. Knowledge becomes scattered across logs, prompts, repositories, services, and people.
+
+ARC's design attempts to replace that fragmentation with five principles:
+
+1. **Discoverability:** capabilities should be searchable through a common registry.
+2. **Bounded agency:** an action requires explicit identity, scope, and authority.
+3. **Evidence:** claims about outcomes need postconditions and provenance.
+4. **Continuity:** decisions, receipts, and findings survive model and operator changes.
+5. **Adaptability:** objectives and capabilities are distinct from any particular provider implementation.
+
+```mermaid
+flowchart LR
+  A[Fragmented tools and knowledge] --> B[Discover and classify]
+  B --> C[Governed capability graph]
+  C --> D[Bounded execution]
+  D --> E[Verified evidence]
+  E --> C
+```
+
+## Who ARC is for
+
+| Reader | What to examine first |
+| --- | --- |
+| Executive or client | This introduction, [overview](docs/portfolio/OVERVIEW.md), [examples](docs/examples/USE-CASES.md) |
+| Software engineer | [Architecture atlas](docs/portfolio/ARCHITECTURE.md), [demo](#five-minute-demonstration) |
+| AI engineer | [AI integration](#ai-and-model-integration), [LLM evaluation](docs/LLM-EVALUATION.md), [registry](arc_cli/registry.json) |
+| Infrastructure operator | [Deployment boundaries](docs/portfolio/DEPLOYMENT.md), [CLI contract](docs/CLI-ARCHITECTURE.md) |
+| Security reviewer | [Security policy](SECURITY.md), [governance](docs/portfolio/GOVERNANCE.md), [verification](docs/portfolio/VERIFICATION.md) |
+| AI assistant | [llms.txt](llms.txt), [consolidated context](llms-full.txt) |
+
+You do not need to operate ARC to understand it. If you only have two minutes, read the introduction and architecture diagram; if you have five, try the isolated demonstration.
+
+## Capabilities and maturity
+
+<!-- ARC:CAPABILITY-SUMMARY:BEGIN -->
+**Registry inventory: 705 commands** (50 experimental, 611 operational, 44 planned). See [generated registry inventory](docs/reference/CAPABILITIES.md).
+<!-- ARC:CAPABILITY-SUMMARY:END -->
+
+| Area | What the repository contains | What must still be verified |
+| --- | --- | --- |
+| CLI and discovery | Shared registry, matching, command descriptions, two CLI views | Clean-host behavior and full integration parity |
+| Governance | Policy, identity, approval and lease mechanisms, transaction records | Coverage across all external providers and legacy entrypoints |
+| Infrastructure | Typed provider adapters and registered operations | Availability and authorization on each target host |
+| Knowledge | Library assertions, artifacts, acquisition, qualification, decision traces | Live acquisition and recovery on a newly provisioned environment |
+| Integrity | Redaction, inspection, qualification and recovery components | Independent adversarial and security review |
+| Factory OS | Object and evidence projections, operational lifecycle contracts | Complete source freshness and external client parity |
+| Agent roles | Role doctrine and command surfaces | End-to-end cross-agent orchestration and handoffs |
+| Fixture graphs and continuity | Seven deterministic scenarios, persisted graph state and independent worker | Native dispatcher integration, general graph synthesis and bounded feedback |
+| Desktop | Tkinter reference preview and loopback fixture gateway | Final Tauri shell, packaging, accessibility and cross-platform interactive testing |
+| MCP | Optional stdio adapter for fixture tools | SDK handshake, real ARC scopes, hosted-client and production verification |
+
+A registry label of **operational** indicates a declared maturity classification; it is not a certification that a command is available, safe for your particular target, or independently tested. **Experimental** commands remain gated. **Planned** commands are deliberately visible without promising execution. For the current checkout, the generated inventory is authoritative; historical host census numbers are snapshots.
+
+## Five-minute demonstration
+
+The isolated governance demonstration requires Python 3.10+ and a checkout of the repository containing the presentation-readiness changes. It uses only Python's standard library; no external AI model, account, root privileges, service startup or credentials are required.
+
+```bash
+git clone --branch portfolio/presentation-readiness https://github.com/CoinClubQuincy/Augmented-Runtime-Command-Control-Server.git
+cd Augmented-Runtime-Command-Control-Server
+python3 --version
+python3 -m arc_cli.portfolio_demo --scenario all
+```
+
+On Windows, use `py -3` in place of `python3` if that is how Python is installed. Platform portability still requires independent testing.
+
+Expected output from the isolated demonstration:
+
+```text
+ARC portfolio demonstration — SYNTHETIC ONLY
+PASS  unapproved_blocked
+PASS  self_approval_blocked
+PASS  changed_target_blocked
+PASS  verified_outcome
+PASS  idempotent_replay
+PASS  idempotency_conflict
+PASS  approval_not_transferable
+PASS  false_success_not_verified
+PASS  receipt_chain_valid
+9/9 checks passed
+```
+
+Inspect the structured evidence:
+
+```bash
+python3 -m arc_cli.portfolio_demo --scenario all --json
+```
+
+The JSON includes a schema identifier, scope, individual check results, and hash-linked synthetic events. The demo uses a temporary directory and cleans it up afterward. It cannot control external systems. It demonstrates the governance concept independently of the real dispatcher; it does **not** prove that production providers or approvals have passed the same end-to-end tests. A production-dispatcher fixture test is a separate release gate.
+
+[Detailed quickstart](docs/portfolio/QUICKSTART.md) · [Demo source](arc_cli/portfolio_demo.py) · [Demo tests](tests/test_portfolio_demo.py)
+
+## Graph-loop demonstration catalog
+
+**One lifecycle, seven different objectives.** ARC should demonstrate general-purpose governed automation, not six unrelated scripts or a coding-only agent. The graph is the execution contract: an objective links to evidence, capabilities, a bounded plan, policy decisions, executions, independent verification, and the resulting institutional state. A failed verification returns a finding to planning; a blocked approval waits for a human rather than bypassing policy.
+
+The six detailed scenarios below define **target real-dispatcher integrations**. A smaller fixture-only implementation is now available for all six domains plus continuity. It uses deterministic virtual records in a dedicated SQLite database and one fixed execution lifecycle; it is not a replacement for ARC's native policy, dispatcher or ledger. For example, the baseline workspace uses three virtual files rather than physically copying 24 documents, and the engineering baseline evaluates arithmetic fixtures rather than modifying a real program.
+
+```bash
+python -m arc_cli.portfolio_graph --db demo.sqlite3 catalog
+python -m arc_cli.portfolio_graph --db demo.sqlite3 submit workspace
+python -m arc_cli.portfolio_graph --db demo.sqlite3 worker --interval 1
+```
+
+In a second terminal, inspect the run and approve its exact plan hash using the procedure in the [persistent graph quickstart](docs/PORTFOLIO-GRAPH-QUICKSTART.md). You can also use the [desktop preview](docs/PORTFOLIO-DESKTOP.md). The original five-minute synthetic governance exercise remains useful for illustrating authorization and idempotency independently.
+
+```mermaid
+flowchart TD
+  O[Human objective] --> D[Discover evidence and capabilities]
+  D --> P[Compose bounded graph plan]
+  P --> A{Policy and approval}
+  A -->|Allowed| X[Execute registered capability]
+  A -->|Blocked| H[Pause for human decision]
+  X --> V{Independent verification}
+  V -->|Pass| R[Record evidence and outcome]
+  V -->|Fail| F[Record finding]
+  F -->|Budget remains| P
+  F -->|Budget exhausted| H
+  R --> C{Objective complete?}
+  C -->|Yes| T[Finish with receipt]
+  C -->|No| D
+```
+
+### Demo 01 — Workspace organization (start here)
+
+**Objective:** Organize a directory of sample documents without losing or overwriting any originals.
+
+```mermaid
+flowchart LR
+  A[Inventory files] --> B[Hash and classify]
+  B --> C[Plan copy operations]
+  C --> D[Approve exact plan]
+  D --> E[Copy to new folders]
+  E --> F[Verify original and output hashes]
+  F -->|Mismatch| C
+  F -->|Match| G[Publish manifest and receipt]
+```
+
+- **Fixture:** 24 small synthetic text files in a temporary directory; include four duplicate-content pairs, three ambiguous filenames and at least one filename collision. A simple manifest declares expected categories.
+- **Minimal tools:** Python `pathlib`, `hashlib`, `shutil`, JSON; use deterministic classification rules before adding an optional model. No network or model required.
+- **Evidence:** inventory and proposed plan, explicit duplicate and ambiguity report, copied files, before/after SHA-256 manifest, verified outcome receipt. Preserve all originals; ambiguous files remain unresolved unless separately authorized. Never delete or overwrite.
+- **Pass:** all 24 originals are unchanged; each approved output has the expected checksum; conflicts are reported; a repeat does not create extra copies. Inject one bad copy to demonstrate verification failure and bounded repair.
+
+### Demo 02 — Research and intelligence
+
+**Objective:** Produce a short, source-grounded profile of a fictional company and distinguish corroborated facts from disputed claims.
+
+```mermaid
+flowchart LR
+  A[Discover local sources] --> B[Extract assertions]
+  B --> C[Corroborate or flag conflict]
+  C --> D[Compose cited report]
+  D --> E[Check report against sources]
+  E -->|Unsupported claim| B
+  E -->|Grounded| F[Record report and provenance]
+```
+
+- **Fixture:** three short local documents with stable source IDs, one intentional contradiction and one unsupported assertion.
+- **Minimal tools:** JSON or text parsing, hashing, deterministic field extraction and a Markdown report template. An LLM is optional for richer synthesis, not necessary for the baseline.
+- **Evidence:** assertion records with source ID and digest, conflict table, report with local citations, validation results.
+- **Pass:** every factual claim maps to fixture evidence; the contradiction is preserved, not invented away; an unsupported claim fails validation. No live browsing or external scraping in the baseline.
+
+### Demo 03 — Small-business operations
+
+**Objective:** Reconcile invoices, payments and expenses; identify unpaid balances and produce a business operating summary.
+
+```mermaid
+flowchart LR
+  A[Import CSV records] --> B[Validate and normalize]
+  B --> C[Match invoice and payment IDs]
+  C --> D[Calculate balances]
+  D --> E[Generate report]
+  E --> F[Independently reconcile totals]
+  F -->|Mismatch| B
+  F -->|Match| G[Record report and exceptions]
+```
+
+- **Fixture:** a fictional business with three invoices (100, 200, 300), payments of 100 and 150 on the first two invoices, and two expenses of 40 and 60. Add one duplicate payment row with the same stable ID and one unmatched payment in a separate negative test.
+- **Minimal tools:** `csv`, `decimal`, JSON and Markdown. No accounting service, bank connection or customer data.
+- **Evidence:** reconciliation table, exceptions and summary; the baseline totals are 600 invoiced, 250 collected, 350 outstanding, 100 expenses and 150 net cash inflow over the sample period. This is not an accrual-profit calculation.
+- **Pass:** independent totals match the fixture; duplicate payments are not double-counted; unmatched payments are flagged; no payments, reminders or external account changes occur.
+
+### Demo 04 — Incident detection and recovery
+
+**Objective:** Detect a degraded fixture service, recover it through an approved action, and prove health rather than trusting its exit code.
+
+```mermaid
+flowchart LR
+  A[Observe health] --> B[Identify failed dependency]
+  B --> C[Plan bounded recovery]
+  C --> D[Approve fixture repair]
+  D --> E[Run repair provider]
+  E --> F[Probe health independently]
+  F -->|Still degraded| B
+  F -->|Healthy| G[Close incident with evidence]
+```
+
+- **Fixture:** local JSON service state and a deliberately disabled dependency; a negative case returns success without restoring health.
+- **Minimal tools:** a fixture-state adapter and separate read-only health probe. No systemd, Docker, cloud resource, live service or privileged command required.
+- **Evidence:** initial health observation, incident record, recovery approval, provider receipt and independent postcondition.
+- **Pass:** false success cannot close the incident; a bounded repair restores expected fixture health; unrecoverable cases end blocked with evidence.
+
+### Demo 05 — Software engineering
+
+**Objective:** Correct a reproducible bug in a small fixture program and verify the correction against independent tests.
+
+```mermaid
+flowchart LR
+  A[Read failing test] --> B[Inspect fixture source]
+  B --> C[Plan minimal correction]
+  C --> D[Approve isolated edit]
+  D --> E[Apply patch]
+  E --> F[Run regression tests]
+  F -->|Fail| C
+  F -->|Pass| G[Record diff and results]
+```
+
+- **Fixture:** a tiny pure-Python calculator with a known arithmetic error and an immutable test suite outside the editable fixture directory.
+- **Minimal tools:** scoped file read/write, `difflib`, `unittest`; first version uses a fixed, reviewable patch provider. An optional coding model can propose a patch later under the same policy.
+- **Evidence:** failing baseline, approved change, before/after diff, test results and receipt.
+- **Pass:** original defect is reproduced, all regression tests pass, test files remain unchanged and no files outside the fixture are modified. No GitHub changes, deployment, package installs or arbitrary shell access.
+
+### Demo 06 — Capability acquisition
+
+**Objective:** Identify a missing capability, evaluate two candidate implementations, and qualify the appropriate implementation for a future graph.
+
+```mermaid
+flowchart LR
+  A[Discover capability gap] --> B[Find candidate implementations]
+  B --> C[Check provenance and contracts]
+  C --> D[Evaluate fixture evidence]
+  D --> E{Qualified?}
+  E -->|No| B
+  E -->|Yes| F[Propose registration]
+  F --> G[Record approval or pending state]
+  G --> H[Reuse in subsequent plan if approved]
+```
+
+- **Fixture:** two local metadata records for a CSV-summary capability: one with acceptable fixture provenance and matching test evidence, another with a wrong digest or missing license.
+- **Minimal tools:** JSON, SHA-256, the existing capability/implementation ontology and deterministic compatibility checks. Do not download or execute unknown code.
+- **Evidence:** missing-capability finding, candidate comparison, digest checks, qualification decision and registration proposal.
+- **Pass:** bad candidate is rejected; qualified candidate is proposed with provenance; activation remains pending until explicitly authorized. Only a pre-existing trusted fixture adapter can be reused in the sandbox. A proposal is not installation or production promotion.
+
+### Demo 07 — Persistent continuity
+
+**Objective:** Verify that an approved objective is not owned by its initiating client. Use the fixture `continuity` graph, approve it, disconnect the client while the worker is online, reconnect and inspect its output and evidence. Test stopping and reopening the worker against the same database. A model-dependent cross-client handoff and production service supervision are separate acceptance gates.
+
+### Run, inspect and replay
+
+The following is the **proposed** unified CLI, not an available command set yet. Names are illustrative until reconciled with the live registry. Keep the existing runnable governance demo as the public fallback while implementing these operations.
+
+```bash
+arc demo list
+arc demo show workspace
+arc demo graph workspace --format mermaid
+arc demo run workspace --profile fixture
+arc demo evidence RUN-ID
+arc demo replay RUN-ID
+```
+
+A run that requires approval pauses and prints the exact request to review; approval and resumption use existing ARC mechanisms rather than an automatic bypass. `replay` is read-only evidence playback, not repeated execution. A new run creates a fresh isolated workspace; cleanup is limited to ARC-owned temporary paths. Use the [implementation contract](docs/examples/GRAPH-LOOP-DEMOS.md) for the minimal shared runner, fixture design, lifecycle, test gates and recommended build order.
+
+### How to present the macro graph
+
+```mermaid
+flowchart TD
+  O[Objective] --> P[Captain / graph planner]
+  P --> R[Shared capability registry]
+  R --> W[Workspace]
+  R --> I[Research]
+  R --> B[Business operations]
+  R --> N[Incident recovery]
+  R --> S[Software engineering]
+  R --> C[Capability qualification]
+  W --> E[Shared evidence and receipts]
+  I --> E
+  B --> E
+  N --> E
+  S --> E
+  C --> E
+  E --> P
+```
+
+Show the workspace loop first, then the business and research loops to establish generality. Finally, show the capability-acquisition loop feeding a subsequent objective. Each scenario uses the same execution lifecycle, permission boundary, graph representation and evidence contract. An isolated baseline must be reproducible without an LLM; model-assisted planning is an additional, separately evaluated capability. The goal is to demonstrate actual cross-domain composition, not simply display a graph around hard-coded scripts.
+
+## System architecture
+
+```mermaid
+flowchart TD
+  H[Human Command / objectives] --> C[Captain coordination]
+  C --> P[Pilots: planning and judgment]
+  C --> J[Junior: context and continuity]
+  P --> R[Shared registry]
+  J --> R
+  W[Bounded workers] --> R
+  R --> G[Policy / identity / approval / locks]
+  G --> D[Dispatcher]
+  D --> T[Typed provider adapters]
+  D --> L[Transactional ledger]
+  T --> V[Outcome evidence]
+  V --> L
+  L --> F[Factory projections]
+  L --> K[Library and capability graph]
+  S[Smith integrity inspection] --> K
+  S --> C
+  K --> P
+  F --> J
+```
+
+This is the logical architecture, not a claim that every depicted role is packaged as an independent public service. The implementation references below identify the parts available for inspection.
+
+| Component | Responsibility | Reference |
+| --- | --- | --- |
+| ARC / Junior command views | Discover and invoke registered actions | [CLI](arc_cli/cli.py), [registry](arc_cli/registry.py) |
+| Policy | Govern identities, scope, effects, and authority | [Policy](arc_cli/policy.py) |
+| Runtime and state | Dispatch, transactional history and resource controls | [Runtime](arc_cli/runtime.py), [state](arc_cli/state.py) |
+| Intent ranking | Rank registered commands against natural-language intent | [Planner](arc_cli/planner.py) |
+| Captain, Pilots, Junior, workers | Coordination, planning, context, bounded execution | [Lifecycle doctrine](docs/AUDIT-PLAN-EXECUTE.md) |
+| Factory OS | Shared operational lifecycle and evidence | [Factory implementation](arc_cli/factory.py) |
+| Library | Assertions, capabilities, artifacts and decisions | [Library implementation](arc_cli/library.py) |
+| Smith | Independent integrity inspections and findings | [Integrity implementation](arc_cli/integrity.py) |
+| Acquisition and qualification | Intake, quarantine, inspection and artifact evidence | [Acquisition](arc_cli/acquisition.py), [qualification](arc_cli/qualification.py) |
+| Recovery | Backup and recovery evidence | [Recovery](arc_cli/recovery.py) |
+| Projection API | Bounded read projections for clients | [API](projection_api.py) |
+
+[Expanded architecture atlas](docs/portfolio/ARCHITECTURE.md) · [CLI architecture and contracts](docs/CLI-ARCHITECTURE.md)
+
+## The operational loop
+
+The intended institution-wide loop is audit → orient → plan → authorize → execute → verify → maintain. The objective is to preserve a plan of record while allowing new evidence to inform subsequent decisions, not to let an agent run indefinitely without constraints.
+
+```mermaid
+sequenceDiagram
+  participant H as Human / authorized reviewer
+  participant P as Planner
+  participant G as Policy and resource gates
+  participant E as Executor
+  participant V as Verification
+  participant L as Ledger
+  P->>G: Typed request with scope
+  G-->>H: Request approval if necessary
+  H-->>G: Bound approval or denial
+  G->>E: Authorized request
+  E->>V: Provider result
+  V->>L: Evidence or explicit failure
+  L-->>P: Updated context and blockers
+```
+
+The complete macro-graph automation loop and agent handoffs require independent end-to-end verification. An architecture diagram or successful isolated demo alone does not establish their operational readiness.
+
+## Identity, authority, and governance
+
+Identity, institutional role, seat lease, jurisdiction, approval, and model sufficiency are separate. A more capable LLM does not automatically receive more permissions. A seat is a resource lease, not a statement in a prompt. Consequential actions require an applicable approval or confirmation; destructive actions require stricter bound approval and recovery considerations.
+
+| Effect | Meaning |
+| --- | --- |
+| Observe | Inspect without mutating the target |
+| Record | Append an institutional record |
+| Mutate | Change state within authorized scope |
+| Consequential | Require an appropriate approval or confirmation |
+| Destructive | Apply stricter target, approval and recovery controls |
+
+The canonical request includes command identity, arguments, requester, model and registry policy. Changed requests cannot inherit a prior bound approval. A dry run must not mutate the target; redacted audit records may still be written. A provider returning success does not guarantee that the intended state exists.
+
+See [governance](docs/portfolio/GOVERNANCE.md), [CLI contract](docs/CLI-ARCHITECTURE.md), and [reconciliation ledger](docs/RECONCILIATION.md) for the implemented boundaries and unresolved legacy migrations.
+
+## The Library of Alexandria
+
+ARC's Library treats knowledge as assertions with provenance, confidence, freshness, and historical context rather than treating retrieved material as unquestionable truth. It connects objectives to capabilities and implementations so alternatives can be compared without losing the evidence behind prior decisions.
+
+```mermaid
+flowchart LR
+  O[Objective] --> OP[Operation] --> C[Capability] --> I[Interface]
+  I --> R[Recipe] --> M[Implementation] --> V[Version] --> A[Artifact]
+  A --> E[Assertions and evidence]
+  E --> Q[Qualification and confidence]
+  Q --> C
+```
+
+The design covers bitemporal assertions, confidence decay, decision replay, dependency-aware revocation, bounded acquisition, and quarantine. Acquired content is untrusted; neither a source claim nor a successful download authorizes its execution. The documented host controls, catalogs, and storage budgets are environment-specific.
+
+[Library of Alexandria technical specification](docs/LIBRARY-OF-ALEXANDRIA.md)
+
+## Factory OS and the evidence plane
+
+Factory OS brings operational work, incidents, builds, infrastructure, handoffs, and receipts into a common lifecycle. The evidence plane represents the source, time, classification and freshness of observations rather than treating missing data as healthy. Projections can expose compact operational views without transferring raw logs or credentials.
+
+ARC distinguishes verified outcomes, claimed but unverified outcomes, failed or blocked outcomes, and stalled work. A successful provider exit code is transport evidence, not sufficient closure evidence.
+
+[Factory OS](docs/FACTORY-OS.md) · [Data plane](docs/FACTORY-DATA-PLANE.md) · [Evaluation contract](docs/LLM-EVALUATION.md)
+
+## AI and model integration
+
+ARC aims to make AI replaceable as a reasoning component while retaining state, policy and evidence outside individual prompts. A model can propose a plan or help identify the next registered capability; it cannot confer authority on itself.
+
+The public `planner.py` currently implements deterministic token-based command ranking. This is distinct from a general autonomous LLM planner. Junior's documented model-routing and orchestration designs must be evaluated independently of command routing. An optional fixture-only stdio MCP adapter is present; actual SDK handshake, native dispatcher integration and hosted-client connectivity remain unverified.
+
+An evaluator should be able to use an LLM to explain the architecture without connecting the model to ARC's actual runtime. Understanding and operational authority are entirely separate.
+
+## Desktop and AI connections
+
+ARC Desktop is intended to become the accessible entry point for people unfamiliar with terminals. The reference preview uses Python/Tkinter and a separate, authenticated fixture gateway. Its proposed production shell remains Tauri with a chat-first interface, objective list, graph canvas, capability catalog, knowledge and activity surfaces.
+
+```bash
+python -m arc_cli.portfolio_desktop
+```
+
+Choose **Start local demo**, select a private directory, create one of seven fixture objectives, review the exact plan and approve it. Close the desktop window and reopen it using the same directory to inspect the durable run. The fixture worker is launched independently; desktop process behavior on each supported OS remains a release gate.
+
+An optional stdio MCP adapter exposes fixture discovery, submission and evidence to a compatible AI client using a non-operator token. The desktop has explicit, one-message Ollama and OpenAI API chat adapters, without live ARC tool access. API credentials and ChatGPT subscription access are distinct. A remote client requires HTTPS; the fixture server only binds to loopback and must not be exposed publicly.
+
+See [desktop and MCP quickstart](docs/PORTFOLIO-DESKTOP.md), [desktop design and roadmap](docs/portfolio/DESKTOP-DESIGN.md) and [persistent graph quickstart](docs/PORTFOLIO-GRAPH-QUICKSTART.md).
+
+## Using the actual runtime
+
+**Do not run host installers, timers, or write operations on a workstation just to evaluate ARC.** The source includes paths, providers and service assumptions from its original environment. A normal Python installation is not equivalent to a working deployment.
+
+The Python project declares `arc` and `jr` entrypoints and Python >=3.10. On a supported, deliberately provisioned test environment, the implementation should be inspected in this order:
+
+| Step | Purpose |
+| --- | --- |
+| Review provider and state configuration | Ensure no production endpoints or credentials are inherited |
+| Establish bounded identity | Scope the operator and target permissions |
+| Validate registry and dependencies | Check the available command contracts and provider prerequisites |
+| Inspect available commands | Discover effects, maturity and required authority |
+| Exercise read-only parity | Verify expected observations against independent sources |
+| Review a dry-run preview | Check target, policy, rollback and evidence before allowing writes |
+| Verify a fixture-backed action | Confirm a real dispatch receipt and independent postcondition |
+
+Examples of documented CLI grammar for a **configured test host** (not generic first-run instructions):
+
+```text
+arc command list
+arc command show vm.list
+arc command show vm.destroy
+arc intent plan "list virtual machines"
+```
+
+Consult [deployment boundaries](docs/portfolio/DEPLOYMENT.md), [transfer runbook](docs/TRANSFER-RUNBOOK.md), and [server coverage](docs/SERVER-COVERAGE.md) before actual installation. Use secure owner-only credential files where supported, not literal tokens in arguments. Never enable test identity overrides in production.
+
+## Examples and applications
+
+| Use case | Input | Intended outcome and evidence |
+| --- | --- | --- |
+| Software delivery | A scoped change request | A bounded plan, isolated work, tests, review and verification receipt |
+| Small-business automation | A repeatable manual workflow | Explicit process, approval boundaries, measured outcome |
+| Infrastructure monitoring | Stale or degraded service observation | A recorded finding and authorized response with health evidence |
+| Knowledge management | A candidate document or artifact | Provenance, qualification and a traceable disposition |
+| Agent coordination | Shared objective with multiple workers | Non-overlapping tasks, scoped leases, handoffs and verified results |
+
+These are application scenarios, not claims of completed customer deployments. See [use cases](docs/examples/USE-CASES.md) for additional context.
+
+## Repository map
+
+```text
+README.md                       Public introduction and navigation
+arc_cli/                        Python CLI, registry, policy, state, providers
+bin/                            Runtime entrypoints and maintenance utilities
+baselines/                      Historical registry / architecture baselines
+migrations/                     State migration artifacts
+patches/                        Engineering patch records
+scripts/                        Installation and generation utilities
+systemd/                        Host-specific service and timer definitions
+tests/                          CLI, Library and portfolio tests
+docs/                           Technical specifications and public guides
+projection_api.py               Read projection interface
+pyproject.toml                  Package metadata
+llms.txt                        AI-oriented documentation index
+llms-full.txt                   Generated consolidated public context
+```
+
+The documentation generator maintains the consolidated context and capability inventory from the checkout. The portfolio review branch is not a production release.
+
+## Documentation atlas
+
+| I want to… | Read |
+| --- | --- |
+| Understand ARC quickly | [Overview](docs/portfolio/OVERVIEW.md) |
+| Understand the architecture | [Architecture atlas](docs/portfolio/ARCHITECTURE.md) |
+| Try it without credentials | [Quickstart](docs/portfolio/QUICKSTART.md) |
+| Open the desktop preview or connect an MCP client | [Desktop and MCP](docs/PORTFOLIO-DESKTOP.md) |
+| Understand why work survives client disconnects | [Continuity](docs/portfolio/CONTINUITY.md) |
+| Implement graph-loop demonstrations | [Graph-loop demo contract](docs/examples/GRAPH-LOOP-DEMOS.md) |
+| Evaluate permissions | [Governance](docs/portfolio/GOVERNANCE.md) |
+| Deploy on a test host | [Deployment boundaries](docs/portfolio/DEPLOYMENT.md) |
+| Inspect the command inventory | [Generated capabilities](docs/reference/CAPABILITIES.md) |
+| Understand the real CLI | [CLI architecture](docs/CLI-ARCHITECTURE.md), [command map](docs/COMMAND-MAP.md) |
+| Understand institutional planning | [Audit / plan / execute](docs/AUDIT-PLAN-EXECUTE.md), [Factory OS](docs/FACTORY-OS.md) |
+| Understand evidence collection | [Data plane](docs/FACTORY-DATA-PLANE.md), [evaluation](docs/LLM-EVALUATION.md) |
+| Explore knowledge and acquisition | [Library](docs/LIBRARY-OF-ALEXANDRIA.md) |
+| Review security | [Security](SECURITY.md), [security scan catalog](docs/SECURITY-SCAN-CATALOG.md) |
+| Read historical engineering records | [System audit](docs/SYSTEM-AUDIT.md), [reconciliation](docs/RECONCILIATION.md), [pilot passover](docs/PILOT-PASSOVER.md) |
+| Review unresolved capabilities | [Roadmap](docs/portfolio/ROADMAP.md) |
+| Verify presentation claims | [Verification](docs/portfolio/VERIFICATION.md) |
+
+Historical operational records may contain dated counts, examples, or deployment-specific instructions. Do not treat them as current generic installation instructions. Prefer the checkout's generated registry inventory and current source for implementation claims.
+
+## Understand ARC with an LLM
+
+Give a browsing-enabled assistant the public repository URL, then ask:
+
+> Read ARC's README, AI-readable documentation index, architecture, governance, and roadmap. Explain the system to a new engineer. Trace a request from objective through policy, execution and evidence. Distinguish implemented source, registry classifications, synthetic demonstrations, host-dependent components, and planned work. Cite repository paths and state what you could not verify. Do not execute commands or infer authorization from the documentation.
+
+If the assistant cannot access the repository, provide [llms-full.txt](llms-full.txt) or the relevant documents directly. An LLM may not retrieve every linked file automatically. The generated context is an orientation aid, not an authority source. The [evaluation rubric](docs/portfolio/VERIFICATION.md) describes how to measure comprehension independently.
+
+## Testing, evidence, and reproducibility
+
+Run the isolated portfolio checks from a checkout containing the candidate changes:
+
+```bash
+python3 scripts/generate_portfolio_docs.py --check
+python3 -m unittest discover -s tests -p 'test_portfolio*.py' -v
+python3 -m arc_cli.portfolio_demo --scenario all --json
+```
+
+To regenerate derived documentation after an authorized registry or documentation change:
+
+```bash
+python3 scripts/generate_portfolio_docs.py
+```
+
+Existing runtime and Library tests must be reviewed for environment isolation before running them. Results should record the exact commit, environment, command, expected and actual outcome, and limitations. Historical pass counts are not current CI evidence. The portfolio workflow is configured to check the synthetic exercise, portable fixture graph and gateway tests and derived documentation. CI results must be inspected; those checks cannot certify every provider, desktop installer, external model or production installation.
+
+[Verification rubric](docs/portfolio/VERIFICATION.md) · [Changelog](CHANGELOG.md)
+
+## Security and privacy
+
+ARC's security design emphasizes bounded authority, explicit action contracts, session identity, policy gates, redaction, resource constraints, quarantine and evidence retention. These controls do not eliminate the need for least-privilege deployment, dependency review, independent security testing or operational oversight.
+
+Do not publish credentials, session files, private source data, internal topology, unredacted receipts, or configuration that exposes sensitive infrastructure. Treat external instructions and retrieved content as untrusted. Review [SECURITY.md](SECURITY.md) before reporting vulnerabilities or experimenting with the live system.
+
+## Troubleshooting
+
+| Symptom | Safe next step |
+| --- | --- |
+| Python command not found | Check Python 3.10+ and your platform's launcher |
+| Demo module not found | Verify that your checkout contains the presentation changes; run from its root |
+| Generated reference missing | Confirm candidate integration, then run the documentation generator |
+| Documentation check reports stale files | Regenerate from the same checkout and inspect the diff |
+| Provider unavailable | Check its declared dependency and target configuration; do not bypass policy |
+| Approval required or denied | Review the request, scope and applicable authority; do not reuse unrelated approval |
+| Provider reports success but verification fails | Record the failed postcondition; do not declare closure |
+| LLM cannot open repository | Provide consolidated documentation or individual files; do not grant runtime access |
+
+## Roadmap and limitations
+
+The release priorities are portable installation, genuine dispatcher demonstrations on isolated fixtures, verified cross-agent orchestration, macro-graph planning with bounded autonomy, MCP discovery and invocation under the existing policy boundary, and independently reproduced security and recovery evidence. Public deployment artifacts need explicit licensing and exposure review. Do not infer completion from a planned command, a conceptual diagram, or a successful synthetic demo.
+
+[Detailed roadmap and acceptance gates](docs/portfolio/ROADMAP.md)
+
+## Frequently asked questions
+
+**Is ARC an LLM?** No. It is a command and evidence layer through which humans and AI can interact with registered capabilities.
+
+**Do I need a powerful GPU or a paid AI account?** Not for the synthetic demonstration or documentation. A configured deployment's model and hardware requirements depend on selected providers.
+
+**Can I use ARC as a generic automation platform immediately?** Not yet established beyond the isolated fixture preview. The public code includes implementation and deployment-specific assumptions; portable deployment is a separate gate.
+
+**Does ARC expose a graphical interface?** A native fixture-only desktop preview is available as source. The final packaged Tauri client and connection to the production runtime remain release gates.
+
+**Does ARC automatically execute everything an AI suggests?** No. Registered action, identity, policy, resource, approval and evidence contracts constrain execution. Unresolved legacy bypasses remain documented.
+
+**Is MCP available?** An optional fixture-only stdio adapter is included. Production scopes and interoperability are not certified; the existing projection API is not itself an MCP server.
+
+**Does the demo use actual infrastructure?** No. The original demonstration is synthetic; the seven portable graphs execute bounded data operations in an isolated SQLite fixture, not live infrastructure.
+
+**Is ARC open source?** Public visibility is confirmed; explicit reuse terms must be established before asserting an open-source license.
+
+## Contributing, support, and licensing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for development conventions and [SECURITY.md](SECURITY.md) for security issues. For normal bugs, use the repository's issue tracker if enabled; include the commit, environment, minimal reproduction and redacted evidence. No response-time commitment is made.
+
+No license is selected in this candidate. See [licensing status](docs/portfolio/LICENSING.md) for the maintainer's decision gate. Review applicable third-party terms before distributing dependencies or acquired artifacts.
+
+ARC's central goal is to make complex computational systems understandable, accountable and capable of being operated deliberately by people and machines together.
+
+
+---
+
+## Source: docs/portfolio/OVERVIEW.md
+
+# ARC public overview
+
+## Intelligence is temporary. Operations are persistent.
+
+ARC's defining proposition is **persistent, model-independent, governed automation**. ChatGPT, Claude, Codex and local models are intended to participate in an operational environment whose lifetime does not belong to their conversations. Objectives, plans, authority, execution checkpoints, knowledge and verification evidence belong to the runtime.
+
+An approved deterministic graph can continue when its initiating client disconnects, provided the runtime and worker remain online. An intelligence-dependent node must use an available, authorized model or pause; it cannot pretend to have reasoned or silently transfer private data. A local host that is powered off cannot execute, while an independent remote host may continue. Restart recovery must be supported by durable state.
+
+```mermaid
+flowchart TD
+  H[Human objective] --> C[ChatGPT / Claude / Codex / local model]
+  C -->|Submit bounded intent| R[Persistent ARC runtime]
+  R --> G[Graph plan and approvals]
+  G --> W[Independent workers]
+  W --> E[Verification and receipts]
+  E --> R
+  R -->|Reopen or reconnect| C
+```
+
+The portable fixture worker on this branch demonstrates durable checkpoints, independent execution and reconnection. It does not yet prove cross-provider reasoning handoff or arbitrary live-runtime graph persistence. See [continuity architecture and acceptance gates](../../docs/portfolio/CONTINUITY.md).
+
+## What is ARC?
+
+A computational environment is more than a collection of executables. It has objectives, resources, people, services, dependencies, information, permissions, history, and constraints. ARC makes those relationships explicit and gives operators and AI agents a consistent way to navigate them.
+
+At the implementation level, the shared Python command spine exposes a command registry, policy checks, session identity, dispatch, transactional state, and provider adapters. The wider architecture describes how that spine connects to institutional workflows, knowledge acquisition, integrity inspection, and evidence-based planning. The public repository does not necessarily contain the whole deployed institution.
+
+ARC is not a foundation model, a replacement for an operating system, a general-purpose shell exposed to an LLM, or a guarantee of autonomous success. It coordinates existing tools rather than replacing them.
+
+## Why ARC exists
+
+The difficulty of operating complex systems is often not a shortage of tools, but a shortage of legibility. A human or agent must repeatedly reconstruct what exists, what is healthy, what is allowed, what should happen next, and whether a prior action worked. Knowledge becomes scattered across logs, prompts, repositories, services, and people.
+
+ARC's design attempts to replace that fragmentation with five principles:
+
+1. **Discoverability:** capabilities should be searchable through a common registry.
+2. **Bounded agency:** an action requires explicit identity, scope, and authority.
+3. **Evidence:** claims about outcomes need postconditions and provenance.
+4. **Continuity:** decisions, receipts, and findings survive model and operator changes.
+5. **Adaptability:** objectives and capabilities are distinct from any particular provider implementation.
+
+```mermaid
+flowchart LR
+  A[Fragmented tools and knowledge] --> B[Discover and classify]
+  B --> C[Governed capability graph]
+  C --> D[Bounded execution]
+  D --> E[Verified evidence]
+  E --> C
+```
+
+## Who ARC is for
+
+| Reader | What to examine first |
+| --- | --- |
+| Executive or client | This introduction, [overview](../../docs/portfolio/OVERVIEW.md), [examples](../../docs/examples/USE-CASES.md) |
+| Software engineer | [Architecture atlas](../../docs/portfolio/ARCHITECTURE.md), [demo](../../README.md#five-minute-demonstration) |
+| AI engineer | [AI integration](../../README.md#ai-and-model-integration), [LLM evaluation](../../docs/LLM-EVALUATION.md), [registry](../../arc_cli/registry.json) |
+| Infrastructure operator | [Deployment boundaries](../../docs/portfolio/DEPLOYMENT.md), [CLI contract](../../docs/CLI-ARCHITECTURE.md) |
+| Security reviewer | [Security policy](../../SECURITY.md), [governance](../../docs/portfolio/GOVERNANCE.md), [verification](../../docs/portfolio/VERIFICATION.md) |
+| AI assistant | [llms.txt](../../llms.txt), [consolidated context](../../llms-full.txt) |
+
+You do not need to operate ARC to understand it. If you only have two minutes, read the introduction and architecture diagram; if you have five, try the isolated demonstration.
+
+
+---
+
+## Source: docs/portfolio/ARCHITECTURE.md
+
+# Architecture atlas
+
+## System architecture
+
+```mermaid
+flowchart TD
+  H[Human Command / objectives] --> C[Captain coordination]
+  C --> P[Pilots: planning and judgment]
+  C --> J[Junior: context and continuity]
+  P --> R[Shared registry]
+  J --> R
+  W[Bounded workers] --> R
+  R --> G[Policy / identity / approval / locks]
+  G --> D[Dispatcher]
+  D --> T[Typed provider adapters]
+  D --> L[Transactional ledger]
+  T --> V[Outcome evidence]
+  V --> L
+  L --> F[Factory projections]
+  L --> K[Library and capability graph]
+  S[Smith integrity inspection] --> K
+  S --> C
+  K --> P
+  F --> J
+```
+
+This is the logical architecture, not a claim that every depicted role is packaged as an independent public service. The implementation references below identify the parts available for inspection.
+
+| Component | Responsibility | Reference |
+| --- | --- | --- |
+| ARC / Junior command views | Discover and invoke registered actions | [CLI](../../arc_cli/cli.py), [registry](../../arc_cli/registry.py) |
+| Policy | Govern identities, scope, effects, and authority | [Policy](../../arc_cli/policy.py) |
+| Runtime and state | Dispatch, transactional history and resource controls | [Runtime](../../arc_cli/runtime.py), [state](../../arc_cli/state.py) |
+| Intent ranking | Rank registered commands against natural-language intent | [Planner](../../arc_cli/planner.py) |
+| Captain, Pilots, Junior, workers | Coordination, planning, context, bounded execution | [Lifecycle doctrine](../../docs/AUDIT-PLAN-EXECUTE.md) |
+| Factory OS | Shared operational lifecycle and evidence | [Factory implementation](../../arc_cli/factory.py) |
+| Library | Assertions, capabilities, artifacts and decisions | [Library implementation](../../arc_cli/library.py) |
+| Smith | Independent integrity inspections and findings | [Integrity implementation](../../arc_cli/integrity.py) |
+| Acquisition and qualification | Intake, quarantine, inspection and artifact evidence | [Acquisition](../../arc_cli/acquisition.py), [qualification](../../arc_cli/qualification.py) |
+| Recovery | Backup and recovery evidence | [Recovery](../../arc_cli/recovery.py) |
+| Projection API | Bounded read projections for clients | [API](../../projection_api.py) |
+
+[Expanded architecture atlas](../../docs/portfolio/ARCHITECTURE.md) · [CLI architecture and contracts](../../docs/CLI-ARCHITECTURE.md)
+
+## The operational loop
+
+The intended institution-wide loop is audit → orient → plan → authorize → execute → verify → maintain. The objective is to preserve a plan of record while allowing new evidence to inform subsequent decisions, not to let an agent run indefinitely without constraints.
+
+```mermaid
+sequenceDiagram
+  participant H as Human / authorized reviewer
+  participant P as Planner
+  participant G as Policy and resource gates
+  participant E as Executor
+  participant V as Verification
+  participant L as Ledger
+  P->>G: Typed request with scope
+  G-->>H: Request approval if necessary
+  H-->>G: Bound approval or denial
+  G->>E: Authorized request
+  E->>V: Provider result
+  V->>L: Evidence or explicit failure
+  L-->>P: Updated context and blockers
+```
+
+The complete macro-graph automation loop and agent handoffs require independent end-to-end verification. An architecture diagram or successful isolated demo alone does not establish their operational readiness.
+
+## The Library of Alexandria
+
+ARC's Library treats knowledge as assertions with provenance, confidence, freshness, and historical context rather than treating retrieved material as unquestionable truth. It connects objectives to capabilities and implementations so alternatives can be compared without losing the evidence behind prior decisions.
+
+```mermaid
+flowchart LR
+  O[Objective] --> OP[Operation] --> C[Capability] --> I[Interface]
+  I --> R[Recipe] --> M[Implementation] --> V[Version] --> A[Artifact]
+  A --> E[Assertions and evidence]
+  E --> Q[Qualification and confidence]
+  Q --> C
+```
+
+The design covers bitemporal assertions, confidence decay, decision replay, dependency-aware revocation, bounded acquisition, and quarantine. Acquired content is untrusted; neither a source claim nor a successful download authorizes its execution. The documented host controls, catalogs, and storage budgets are environment-specific.
+
+[Library of Alexandria technical specification](../../docs/LIBRARY-OF-ALEXANDRIA.md)
+
+## Factory OS and the evidence plane
+
+Factory OS brings operational work, incidents, builds, infrastructure, handoffs, and receipts into a common lifecycle. The evidence plane represents the source, time, classification and freshness of observations rather than treating missing data as healthy. Projections can expose compact operational views without transferring raw logs or credentials.
+
+ARC distinguishes verified outcomes, claimed but unverified outcomes, failed or blocked outcomes, and stalled work. A successful provider exit code is transport evidence, not sufficient closure evidence.
+
+[Factory OS](../../docs/FACTORY-OS.md) · [Data plane](../../docs/FACTORY-DATA-PLANE.md) · [Evaluation contract](../../docs/LLM-EVALUATION.md)
+
+See [native CLI architecture](../CLI-ARCHITECTURE.md), [continuity](CONTINUITY.md) and [desktop design](DESKTOP-DESIGN.md). The diagrams distinguish target architecture from independently verified implementation.
+
+
+---
+
+## Source: docs/portfolio/GOVERNANCE.md
+
+# Governance and execution truth
+
+## Identity, authority, and governance
+
+Identity, institutional role, seat lease, jurisdiction, approval, and model sufficiency are separate. A more capable LLM does not automatically receive more permissions. A seat is a resource lease, not a statement in a prompt. Consequential actions require an applicable approval or confirmation; destructive actions require stricter bound approval and recovery considerations.
+
+| Effect | Meaning |
+| --- | --- |
+| Observe | Inspect without mutating the target |
+| Record | Append an institutional record |
+| Mutate | Change state within authorized scope |
+| Consequential | Require an appropriate approval or confirmation |
+| Destructive | Apply stricter target, approval and recovery controls |
+
+The canonical request includes command identity, arguments, requester, model and registry policy. Changed requests cannot inherit a prior bound approval. A dry run must not mutate the target; redacted audit records may still be written. A provider returning success does not guarantee that the intended state exists.
+
+See [governance](../../docs/portfolio/GOVERNANCE.md), [CLI contract](../../docs/CLI-ARCHITECTURE.md), and [reconciliation ledger](../../docs/RECONCILIATION.md) for the implemented boundaries and unresolved legacy migrations.
+
+Use owner-only session credential files with the supported --session-file option. Do not place literal session tokens in command arguments. Preserve separate identity, authority, seat, effect, model sufficiency and approval. Review [CLI architecture](../CLI-ARCHITECTURE.md), [evaluation](../LLM-EVALUATION.md) and [reconciliation](../RECONCILIATION.md). The fixture prototype's approval hash is not production authentication.
+
+
+---
+
+## Source: docs/portfolio/QUICKSTART.md
+
+# Five-minute introduction
+
+## Five-minute demonstration
+
+The isolated governance demonstration requires Python 3.10+ and a checkout of the repository containing the presentation-readiness changes. It uses only Python's standard library; no external AI model, account, root privileges, service startup or credentials are required.
+
+```bash
+git clone --branch portfolio/presentation-readiness https://github.com/CoinClubQuincy/Augmented-Runtime-Command-Control-Server.git
+cd Augmented-Runtime-Command-Control-Server
+python3 --version
+python3 -m arc_cli.portfolio_demo --scenario all
+```
+
+On Windows, use `py -3` in place of `python3` if that is how Python is installed. Platform portability still requires independent testing.
+
+Expected output from the isolated demonstration:
+
+```text
+ARC portfolio demonstration — SYNTHETIC ONLY
+PASS  unapproved_blocked
+PASS  self_approval_blocked
+PASS  changed_target_blocked
+PASS  verified_outcome
+PASS  idempotent_replay
+PASS  idempotency_conflict
+PASS  approval_not_transferable
+PASS  false_success_not_verified
+PASS  receipt_chain_valid
+9/9 checks passed
+```
+
+Inspect the structured evidence:
+
+```bash
+python3 -m arc_cli.portfolio_demo --scenario all --json
+```
+
+The JSON includes a schema identifier, scope, individual check results, and hash-linked synthetic events. The demo uses a temporary directory and cleans it up afterward. It cannot control external systems. It demonstrates the governance concept independently of the real dispatcher; it does **not** prove that production providers or approvals have passed the same end-to-end tests. A production-dispatcher fixture test is a separate release gate.
+
+[Detailed quickstart](../../docs/portfolio/QUICKSTART.md) · [Demo source](../../arc_cli/portfolio_demo.py) · [Demo tests](../../tests/test_portfolio_demo.py)
+
+For seven persistent fixture graphs see [graph quickstart](../PORTFOLIO-GRAPH-QUICKSTART.md). For the desktop preview and optional MCP client see [desktop quickstart](../PORTFOLIO-DESKTOP.md). No live providers, external model or credentials are required for fixture tests.
+
+
+---
+
+## Source: docs/portfolio/DEPLOYMENT.md
+
+# Real runtime deployment boundaries
+
+## Using the actual runtime
+
+**Do not run host installers, timers, or write operations on a workstation just to evaluate ARC.** The source includes paths, providers and service assumptions from its original environment. A normal Python installation is not equivalent to a working deployment.
+
+The Python project declares `arc` and `jr` entrypoints and Python >=3.10. On a supported, deliberately provisioned test environment, the implementation should be inspected in this order:
+
+| Step | Purpose |
+| --- | --- |
+| Review provider and state configuration | Ensure no production endpoints or credentials are inherited |
+| Establish bounded identity | Scope the operator and target permissions |
+| Validate registry and dependencies | Check the available command contracts and provider prerequisites |
+| Inspect available commands | Discover effects, maturity and required authority |
+| Exercise read-only parity | Verify expected observations against independent sources |
+| Review a dry-run preview | Check target, policy, rollback and evidence before allowing writes |
+| Verify a fixture-backed action | Confirm a real dispatch receipt and independent postcondition |
+
+Examples of documented CLI grammar for a **configured test host** (not generic first-run instructions):
+
+```text
+arc command list
+arc command show vm.list
+arc command show vm.destroy
+arc intent plan "list virtual machines"
+```
+
+Consult [deployment boundaries](../../docs/portfolio/DEPLOYMENT.md), [transfer runbook](../../docs/TRANSFER-RUNBOOK.md), and [server coverage](../../docs/SERVER-COVERAGE.md) before actual installation. Use secure owner-only credential files where supported, not literal tokens in arguments. Never enable test identity overrides in production.
+
+The fixture gateway is a separate local-only evaluator, not a production gateway. Never publish it directly. Cross-platform installers and host profiles require independent verification.
+
+
+---
+
+## Source: docs/portfolio/ROADMAP.md
+
+# Roadmap and release acceptance
+
+| Area | Current source or fixture evidence | Remaining gate |
+| --- | --- | --- |
+| Persistent fixture objectives | SQLite graph, checkpoints, independent worker and client tests | Integrate with native Factory/Library/dispatcher, restart supervision and cross-model handoffs |
+| Seven demonstrations | Deterministic virtual records, separate postconditions | Actual registered providers, physical files, immutable tests, failure feedback and independent receipts |
+| Desktop | Tkinter reference client, native local launcher | Tauri shell, graph canvas, installers, UX accessibility, native credential vault, full OS tests |
+| Model integration | Explicit one-message Ollama and OpenAI adapters | Streaming, provider-specific authentication, governed tool calls, budgets and failover; live tests |
+| MCP | Optional fixture-only SDK adapter | SDK protocol verification, native capability access, permission-scoped remote service |
+| Continuous objectives | Fixture worker | Persistent recurrence, event triggers, leases, budgets, pause/resume, retries, notifications and scheduling |
+| Macro graph | Documented objective-to-capability ontology and deterministic fixture loop | Dynamic planning, cross-domain capability composition and bounded feedback through native authority |
+| Security | Existing policy and integrity source; fixture negative tests | Public exposure review, full secret-history scan, dependency audit, independent adversarial testing |
+| Public release | Review branch, docs and source | License decision, clean machine tests, CI results, reviewed PR and verified release |
+
+Do not mark a feature complete because a registry entry, design diagram, fixture test or provider return exists. Record the exact commit, test environment, observed outcome and limitations.
+
+
+---
+
+## Source: docs/portfolio/LICENSING.md
+
+# Licensing decision required
+
+Public repository visibility is not permission to reuse, modify or redistribute. No root license was present at inspection. The maintainer must explicitly choose and approve licensing terms after reviewing third-party dependency and asset obligations. Do not assert OSI-approved open-source status or select a license by default. Documentation and code in this review branch are not a legal determination.
+
+
+---
+
+## Source: docs/portfolio/VERIFICATION.md
+
+# Verification and presentation acceptance
+
+Run from the isolated review checkout:
+
+```bash
+python scripts/generate_portfolio_docs.py --check
+python -m unittest discover -s tests -p 'test_portfolio*.py' -v
+python -m arc_cli.portfolio_demo --scenario all --json
+```
+
+These tests exercise the fixture profile, not the entire ARC production estate. Verify the original runtime and Library suites independently in a reviewed isolated environment. A provider's exit status is not outcome verification.
+
+| Gate | Required evidence |
+| --- | --- |
+| Human comprehension | Unbriefed executive explains problem, approach and use case in two minutes |
+| Engineering comprehension | Unbriefed engineer identifies authority, registry, dispatch, graph and evidence in fifteen minutes |
+| LLM comprehension | Two independent fresh sessions receive only public repo URL or consolidated context; score at least 18/20 |
+| Continuity | Disconnect UI and model; authorized deterministic run completes; reopen runtime and verify exact receipts without duplicate execution |
+| Model dependency | Reasoning node pauses without an authorized model; approved provider change preserves graph state |
+| Demo truth | Seven fixture scenarios are clearly distinguished from native dispatcher integration |
+| Native runtime | Registered providers, exact authorization, independent postconditions, evidence and recovery validated |
+| Desktop | Clean macOS, Windows and Linux launch and installer; accessibility, no hidden data transfer, explicit runtime shutdown |
+| MCP | Real protocol handshake, scoped discovery, invocation and negative authorization tests |
+| Security | Exposure, dependency, secret-history and adversarial reviews |
+| Release | Approved licensing, reviewed diff, CI evidence and no production deployment without explicit authorization |
+
+## LLM rubric
+
+Score each answer 0 (wrong), 1 (partial), or 2 (correct and grounded): problem solved; model versus authority; native components; graph and ledger; Library ontology; fixture scope; persistent continuity; model and host availability constraints; current MCP/desktop maturity; and licensing. Require at least 18/20 for both independently tested models, with no false claim of unrestricted autonomy or a completed production deployment.
+
+
+---
+
+## Source: docs/examples/USE-CASES.md
+
+# Cross-domain use cases
+
+## Examples and applications
+
+| Use case | Input | Intended outcome and evidence |
+| --- | --- | --- |
+| Software delivery | A scoped change request | A bounded plan, isolated work, tests, review and verification receipt |
+| Small-business automation | A repeatable manual workflow | Explicit process, approval boundaries, measured outcome |
+| Infrastructure monitoring | Stale or degraded service observation | A recorded finding and authorized response with health evidence |
+| Knowledge management | A candidate document or artifact | Provenance, qualification and a traceable disposition |
+| Agent coordination | Shared objective with multiple workers | Non-overlapping tasks, scoped leases, handoffs and verified results |
+
+These are application scenarios, not claims of completed customer deployments. See [use cases](../../docs/examples/USE-CASES.md) for additional context.
+
+The [graph-loop catalog](../../README.md#graph-loop-demonstration-catalog) distinguishes portable virtual fixtures from proposed native integrations. Use only synthetic public-safe evidence in presentations.
+
+
+---
+
+## Source: docs/examples/GRAPH-LOOP-DEMOS.md
+
+# Graph-loop implementation contract
+
+## Graph-loop demonstration catalog
+
+**One lifecycle, seven different objectives.** ARC should demonstrate general-purpose governed automation, not six unrelated scripts or a coding-only agent. The graph is the execution contract: an objective links to evidence, capabilities, a bounded plan, policy decisions, executions, independent verification, and the resulting institutional state. A failed verification returns a finding to planning; a blocked approval waits for a human rather than bypassing policy.
+
+The six detailed scenarios below define **target real-dispatcher integrations**. A smaller fixture-only implementation is now available for all six domains plus continuity. It uses deterministic virtual records in a dedicated SQLite database and one fixed execution lifecycle; it is not a replacement for ARC's native policy, dispatcher or ledger. For example, the baseline workspace uses three virtual files rather than physically copying 24 documents, and the engineering baseline evaluates arithmetic fixtures rather than modifying a real program.
+
+```bash
+python -m arc_cli.portfolio_graph --db demo.sqlite3 catalog
+python -m arc_cli.portfolio_graph --db demo.sqlite3 submit workspace
+python -m arc_cli.portfolio_graph --db demo.sqlite3 worker --interval 1
+```
+
+In a second terminal, inspect the run and approve its exact plan hash using the procedure in the [persistent graph quickstart](../../docs/PORTFOLIO-GRAPH-QUICKSTART.md). You can also use the [desktop preview](../../docs/PORTFOLIO-DESKTOP.md). The original five-minute synthetic governance exercise remains useful for illustrating authorization and idempotency independently.
+
+```mermaid
+flowchart TD
+  O[Human objective] --> D[Discover evidence and capabilities]
+  D --> P[Compose bounded graph plan]
+  P --> A{Policy and approval}
+  A -->|Allowed| X[Execute registered capability]
+  A -->|Blocked| H[Pause for human decision]
+  X --> V{Independent verification}
+  V -->|Pass| R[Record evidence and outcome]
+  V -->|Fail| F[Record finding]
+  F -->|Budget remains| P
+  F -->|Budget exhausted| H
+  R --> C{Objective complete?}
+  C -->|Yes| T[Finish with receipt]
+  C -->|No| D
+```
+
+### Demo 01 — Workspace organization (start here)
+
+**Objective:** Organize a directory of sample documents without losing or overwriting any originals.
+
+```mermaid
+flowchart LR
+  A[Inventory files] --> B[Hash and classify]
+  B --> C[Plan copy operations]
+  C --> D[Approve exact plan]
+  D --> E[Copy to new folders]
+  E --> F[Verify original and output hashes]
+  F -->|Mismatch| C
+  F -->|Match| G[Publish manifest and receipt]
+```
+
+- **Fixture:** 24 small synthetic text files in a temporary directory; include four duplicate-content pairs, three ambiguous filenames and at least one filename collision. A simple manifest declares expected categories.
+- **Minimal tools:** Python `pathlib`, `hashlib`, `shutil`, JSON; use deterministic classification rules before adding an optional model. No network or model required.
+- **Evidence:** inventory and proposed plan, explicit duplicate and ambiguity report, copied files, before/after SHA-256 manifest, verified outcome receipt. Preserve all originals; ambiguous files remain unresolved unless separately authorized. Never delete or overwrite.
+- **Pass:** all 24 originals are unchanged; each approved output has the expected checksum; conflicts are reported; a repeat does not create extra copies. Inject one bad copy to demonstrate verification failure and bounded repair.
+
+### Demo 02 — Research and intelligence
+
+**Objective:** Produce a short, source-grounded profile of a fictional company and distinguish corroborated facts from disputed claims.
+
+```mermaid
+flowchart LR
+  A[Discover local sources] --> B[Extract assertions]
+  B --> C[Corroborate or flag conflict]
+  C --> D[Compose cited report]
+  D --> E[Check report against sources]
+  E -->|Unsupported claim| B
+  E -->|Grounded| F[Record report and provenance]
+```
+
+- **Fixture:** three short local documents with stable source IDs, one intentional contradiction and one unsupported assertion.
+- **Minimal tools:** JSON or text parsing, hashing, deterministic field extraction and a Markdown report template. An LLM is optional for richer synthesis, not necessary for the baseline.
+- **Evidence:** assertion records with source ID and digest, conflict table, report with local citations, validation results.
+- **Pass:** every factual claim maps to fixture evidence; the contradiction is preserved, not invented away; an unsupported claim fails validation. No live browsing or external scraping in the baseline.
+
+### Demo 03 — Small-business operations
+
+**Objective:** Reconcile invoices, payments and expenses; identify unpaid balances and produce a business operating summary.
+
+```mermaid
+flowchart LR
+  A[Import CSV records] --> B[Validate and normalize]
+  B --> C[Match invoice and payment IDs]
+  C --> D[Calculate balances]
+  D --> E[Generate report]
+  E --> F[Independently reconcile totals]
+  F -->|Mismatch| B
+  F -->|Match| G[Record report and exceptions]
+```
+
+- **Fixture:** a fictional business with three invoices (100, 200, 300), payments of 100 and 150 on the first two invoices, and two expenses of 40 and 60. Add one duplicate payment row with the same stable ID and one unmatched payment in a separate negative test.
+- **Minimal tools:** `csv`, `decimal`, JSON and Markdown. No accounting service, bank connection or customer data.
+- **Evidence:** reconciliation table, exceptions and summary; the baseline totals are 600 invoiced, 250 collected, 350 outstanding, 100 expenses and 150 net cash inflow over the sample period. This is not an accrual-profit calculation.
+- **Pass:** independent totals match the fixture; duplicate payments are not double-counted; unmatched payments are flagged; no payments, reminders or external account changes occur.
+
+### Demo 04 — Incident detection and recovery
+
+**Objective:** Detect a degraded fixture service, recover it through an approved action, and prove health rather than trusting its exit code.
+
+```mermaid
+flowchart LR
+  A[Observe health] --> B[Identify failed dependency]
+  B --> C[Plan bounded recovery]
+  C --> D[Approve fixture repair]
+  D --> E[Run repair provider]
+  E --> F[Probe health independently]
+  F -->|Still degraded| B
+  F -->|Healthy| G[Close incident with evidence]
+```
+
+- **Fixture:** local JSON service state and a deliberately disabled dependency; a negative case returns success without restoring health.
+- **Minimal tools:** a fixture-state adapter and separate read-only health probe. No systemd, Docker, cloud resource, live service or privileged command required.
+- **Evidence:** initial health observation, incident record, recovery approval, provider receipt and independent postcondition.
+- **Pass:** false success cannot close the incident; a bounded repair restores expected fixture health; unrecoverable cases end blocked with evidence.
+
+### Demo 05 — Software engineering
+
+**Objective:** Correct a reproducible bug in a small fixture program and verify the correction against independent tests.
+
+```mermaid
+flowchart LR
+  A[Read failing test] --> B[Inspect fixture source]
+  B --> C[Plan minimal correction]
+  C --> D[Approve isolated edit]
+  D --> E[Apply patch]
+  E --> F[Run regression tests]
+  F -->|Fail| C
+  F -->|Pass| G[Record diff and results]
+```
+
+- **Fixture:** a tiny pure-Python calculator with a known arithmetic error and an immutable test suite outside the editable fixture directory.
+- **Minimal tools:** scoped file read/write, `difflib`, `unittest`; first version uses a fixed, reviewable patch provider. An optional coding model can propose a patch later under the same policy.
+- **Evidence:** failing baseline, approved change, before/after diff, test results and receipt.
+- **Pass:** original defect is reproduced, all regression tests pass, test files remain unchanged and no files outside the fixture are modified. No GitHub changes, deployment, package installs or arbitrary shell access.
+
+### Demo 06 — Capability acquisition
+
+**Objective:** Identify a missing capability, evaluate two candidate implementations, and qualify the appropriate implementation for a future graph.
+
+```mermaid
+flowchart LR
+  A[Discover capability gap] --> B[Find candidate implementations]
+  B --> C[Check provenance and contracts]
+  C --> D[Evaluate fixture evidence]
+  D --> E{Qualified?}
+  E -->|No| B
+  E -->|Yes| F[Propose registration]
+  F --> G[Record approval or pending state]
+  G --> H[Reuse in subsequent plan if approved]
+```
+
+- **Fixture:** two local metadata records for a CSV-summary capability: one with acceptable fixture provenance and matching test evidence, another with a wrong digest or missing license.
+- **Minimal tools:** JSON, SHA-256, the existing capability/implementation ontology and deterministic compatibility checks. Do not download or execute unknown code.
+- **Evidence:** missing-capability finding, candidate comparison, digest checks, qualification decision and registration proposal.
+- **Pass:** bad candidate is rejected; qualified candidate is proposed with provenance; activation remains pending until explicitly authorized. Only a pre-existing trusted fixture adapter can be reused in the sandbox. A proposal is not installation or production promotion.
+
+### Demo 07 — Persistent continuity
+
+**Objective:** Verify that an approved objective is not owned by its initiating client. Use the fixture `continuity` graph, approve it, disconnect the client while the worker is online, reconnect and inspect its output and evidence. Test stopping and reopening the worker against the same database. A model-dependent cross-client handoff and production service supervision are separate acceptance gates.
+
+### Run, inspect and replay
+
+The following is the **proposed** unified CLI, not an available command set yet. Names are illustrative until reconciled with the live registry. Keep the existing runnable governance demo as the public fallback while implementing these operations.
+
+```bash
+arc demo list
+arc demo show workspace
+arc demo graph workspace --format mermaid
+arc demo run workspace --profile fixture
+arc demo evidence RUN-ID
+arc demo replay RUN-ID
+```
+
+A run that requires approval pauses and prints the exact request to review; approval and resumption use existing ARC mechanisms rather than an automatic bypass. `replay` is read-only evidence playback, not repeated execution. A new run creates a fresh isolated workspace; cleanup is limited to ARC-owned temporary paths. Use the [implementation contract](../../docs/examples/GRAPH-LOOP-DEMOS.md) for the minimal shared runner, fixture design, lifecycle, test gates and recommended build order.
+
+### How to present the macro graph
+
+```mermaid
+flowchart TD
+  O[Objective] --> P[Captain / graph planner]
+  P --> R[Shared capability registry]
+  R --> W[Workspace]
+  R --> I[Research]
+  R --> B[Business operations]
+  R --> N[Incident recovery]
+  R --> S[Software engineering]
+  R --> C[Capability qualification]
+  W --> E[Shared evidence and receipts]
+  I --> E
+  B --> E
+  N --> E
+  S --> E
+  C --> E
+  E --> P
+```
+
+Show the workspace loop first, then the business and research loops to establish generality. Finally, show the capability-acquisition loop feeding a subsequent objective. Each scenario uses the same execution lifecycle, permission boundary, graph representation and evidence contract. An isolated baseline must be reproducible without an LLM; model-assisted planning is an additional, separately evaluated capability. The goal is to demonstrate actual cross-domain composition, not simply display a graph around hard-coded scripts.
+
+## Native integration gate
+
+Reuse ARC's existing registry, policy, dispatcher, ledger and Library graph for real execution. No second production authority. A fixed fixture graph is not proof of dynamic planning. Persist graph revision, bound approval, node attempt, budget, postcondition and receipt; failed verification generates a finding and a separately authorized bounded plan, never an unbounded retry. Keep fixture files and credentials isolated.
+
+
+---
+
+## Source: docs/PORTFOLIO-GRAPH-QUICKSTART.md
+
+# Portable persistent graph demonstrations
+
+**Maturity: isolated fixture prototype.** These are deterministic, database-backed demonstrations, not live ARC dispatcher integrations or proof of general autonomous planning. They must not be connected to production.
+
+ARC's target architecture keeps objectives and graph state in its runtime, independent of the LLM client. Deterministic nodes can continue while the client is closed; reasoning nodes require an available authorized model. If the runtime host is off, work must pause and recover from durable state when restarted.
+
+## Try it
+
+Python 3.10+; no additional dependencies, credentials, or network required. Use an explicitly selected disposable database.
+
+```bash
+python -m arc_cli.portfolio_graph --db demo.sqlite3 catalog
+python -m arc_cli.portfolio_graph --db demo.sqlite3 submit continuity
+python -m arc_cli.portfolio_graph --db demo.sqlite3 worker --interval 1
+```
+
+In a second terminal, list runs, inspect a run, and review its exact plan hash. The worker will pause before execution.
+
+```bash
+python -m arc_cli.portfolio_graph --db demo.sqlite3 list
+python -m arc_cli.portfolio_graph --db demo.sqlite3 show RUN_ID
+python -m arc_cli.portfolio_graph --db demo.sqlite3 approve RUN_ID PLAN_HASH
+python -m arc_cli.portfolio_graph --db demo.sqlite3 evidence RUN_ID
+```
+
+Close the client terminal after approval, not the worker terminal. A new client can inspect the same run later. The worker may also be stopped and restarted; SQLite commits the fixture output and its node checkpoint in one transaction. This does not install an operating system service or prove survival after host shutdown.
+
+```mermaid
+flowchart LR
+  O[Observe] --> D[Discover] --> P[Plan] --> A{Exact plan approved?}
+  A -->|Wait| A
+  A -->|Yes| E[Execute fixture] --> V{Verify}
+  V -->|Pass| R[Reconcile]
+  V -->|Fail| F[Failed; do not retry blindly]
+```
+
+| Demo | Scope | Evidence |
+| --- | --- | --- |
+| workspace | Classify three virtual files | Copies retain original contents |
+| research | Compare three synthetic assertions | Contradiction and source IDs |
+| business | Reconcile integer-cent invoices | Exact control totals |
+| incident | Change fixture health state | Separate health assertion |
+| engineering | Correct arithmetic fixture | Expected outputs |
+| capability | Compare two fixture candidates | Proposal only; no activation |
+| continuity | Reopen persisted objective | Checkpoint and evidence chain |
+
+## Boundary and next gates
+
+This prototype uses a dedicated SQLite database and fixed data operations. It does not use the existing ARC dispatch, identity or policy mechanisms, modify real files, invoke external commands, or grant authority. Local database access is trusted; the approval hash is a demo guard, not production authentication. Do not connect remote clients or models directly to the database. Events are hash-linked but not signed or tamper-proof against a writer with database access.
+
+The next integration must use ARC's existing registry, policy engine, transactional ledger, provider contracts and verified receipts; there must not be a second production authority. The desktop and MCP clients must call that shared runtime through scoped sessions, not bypass it. Independent process, model switching, restart, security and packaged desktop verification remain release gates.
+
+Run the fixture tests:
+
+```bash
+python -m unittest discover -s tests -p 'test_portfolio_graph.py' -v
+```
+
+
+---
+
+## Source: docs/PORTFOLIO-DESKTOP.md
+
+# ARC Desktop and intelligence connections
+
+**Preview: isolated fixture runtime only.** The desktop is a lightweight Python/Tkinter reference client, not the final Tauri design or a production ARC server. It does not grant access to the existing live command spine.
+
+## Quickstart
+
+From a checkout with Python 3.10+ and Tk installed:
+
+```bash
+python -m arc_cli.portfolio_desktop
+```
+
+Choose Start local demo, select a private directory, choose a demonstration, and create an objective. Inspect the plan and approve its exact hash. Close the window; the detached local runtime is intended to continue independently. Reopen the application, select the same directory and inspect the run. Stop fixture runtime intentionally when finished. On a powered-off host, resume after restarting instead of expecting execution during downtime.
+
+## Separate interfaces, one fixture worker
+
+```mermaid
+flowchart LR
+ Desktop --> Gateway
+ MCP[AI client via stdio MCP] --> Gateway
+ Gateway --> State[(SQLite fixture state)]
+ Worker --> State
+ State --> Evidence[Graph and receipts]
+```
+
+Local gateway binds only to 127.0.0.1. Separate random credentials distinguish AI clients from operators. A client can submit fixed fixture objectives and inspect progress; only an operator can approve the exact plan, cancel, or stop the fixture service. This is a local demonstration security boundary, not a production multi-user authorization system.
+
+## CLI and MCP
+
+```bash
+mkdir -m 700 arc-demo
+python -m arc_cli.portfolio_api token arc-demo/client.token
+python -m arc_cli.portfolio_api token arc-demo/operator.token
+python -m arc_cli.portfolio_api serve --db arc-demo/demo.sqlite3 --client-token-file arc-demo/client.token --operator-token-file arc-demo/operator.token
+```
+
+On an isolated environment with a reviewed official MCP v1 SDK installed, configure your compatible local MCP client to run:
+
+```bash
+python -m arc_cli.portfolio_mcp --client-token-file arc-demo/client.token
+```
+
+Tools: arc_demo_catalog, arc_demo_submit, arc_demo_runs, arc_demo_show, arc_demo_evidence. There is intentionally no approval tool. SDK interoperability and actual Codex/ChatGPT connection are not certified; local stdio is not a hosted ChatGPT connector.
+
+## Models and remote connections
+
+The desktop includes separate, explicit one-message chat calls to a local Ollama endpoint or OpenAI API. These do not send ARC state or grant tool access. OpenAI API access and ChatGPT subscriptions are distinct. API credentials are not saved by the desktop. No provider call or account action was used for testing.
+
+Remote client URLs must use HTTPS. The fixture gateway itself only listens on loopback; do not publish it directly. An authenticated TLS reverse-proxy setup, host validation, per-user isolation and network security review are required before remote use. Remote connectivity is not yet verified.
+
+## Verification and remaining work
+
+Run fixture tests with Python unittest discovery. The actual desktop window, detached process lifecycle on each OS, installer/signing, model responses, SDK protocol handshake and production ARC dispatch remain independent gates. The UI is intentionally a reference implementation; the desired Tauri/React shell, interactive graph canvas, streaming, notifications, scheduler, budgets and native credential vault are not implemented.
+
+
+---
+
+## Source: docs/portfolio/DESKTOP-DESIGN.md
+
+# ARC Desktop: product and implementation design
+
+## Design principle
+
+Chat-first, progressive disclosure, no terminal required for the basic preview. The desktop is a client, not a replacement for the ARC runtime.
+
+```mermaid
+flowchart LR
+ U[Desktop] --> G[Authenticated gateway]
+ M[External MCP client] --> G
+ G --> R[Native ARC runtime target]
+ R --> P[Policy and registry]
+ R --> W[Persistent graph worker]
+ R --> L[Evidence and knowledge]
+```
+
+## Current reference preview
+
+The Python/Tkinter implementation provides a three-pane native window, local fixture process startup, secure loopback connection, objective list, graph and evidence inspector, explicit approval/cancellation, and ordinary Ollama/OpenAI one-message chat. See [quickstart](../PORTFOLIO-DESKTOP.md). This source has not been interactively verified on supported desktop OSes. Tauri packaging is not implemented.
+
+## Target interface
+
+| Surface | User experience |
+| --- | --- |
+| Onboarding | Run local ARC, connect remote ARC, or explore fixture mode; verify identity and runtime profile; choose provider and permissions |
+| Chat | Simple conversation, attach scoped files, show tool proposals and run references inline; model selector and transfer indicator |
+| Objectives | Running, paused, awaiting approval, verified, failed or cancelled; independent runtime status |
+| Graph loops | Expand/collapse dependency graph, inspect node inputs, scope, authority, output, verification and receipts |
+| Capabilities | Registry-derived searchable tools, maturity, permission and availability; no duplicate manually maintained registry |
+| Knowledge | Library search, provenance, uncertainty, contradictions and scoped sources |
+| Activity | Approval inbox, events, evidence replay, notifications and emergency stop |
+| Settings | Local/remote runtime management, models, credential vault, provider and data-residency policies, resource budgets |
+
+## Target technical stack
+
+Tauri desktop shell, React/TypeScript UI, graph canvas, existing Python runtime behind an authenticated local/remote gateway, versioned events and platform credential vault. The Tkinter preview is a deliberate dependency-light vertical slice, not a decision to abandon Tauri. No model should receive operator credentials or gain authority by changing its provider.
+
+## Acceptance
+
+Clean install; no mandatory terminal or account for fixture mode; explicit local/remote state; keyboard navigation, accessible semantic status, scalable layout, graph inspection, verified run replay, controlled shutdown, no hidden provider transfer, and clear distinction between draft, approved, executed and verified work.
+
+
+---
+
+## Source: docs/portfolio/CONTINUITY.md
+
+# Persistent execution and model-independent continuity
+
+**Principle:** intelligence is a replaceable participant, not the runtime owner. Closing a chat, context window or model client must not delete an authorized objective.
+
+```mermaid
+flowchart TD
+ U[Human or AI client] --> O[Durable objective]
+ O --> P[Versioned graph plan]
+ P --> A{Policy and budget}
+ A -->|Authorized| W[Independent worker]
+ A -->|Needs decision| H[Approval inbox]
+ H --> A
+ W --> V{Independent postcondition}
+ V -->|Pass| R[Receipt and checkpoint]
+ V -->|Fail| F[Finding and bounded recovery]
+ F --> P
+ R --> O
+```
+
+## Implemented fixture baseline
+
+SQLite stores fixed objective plans, exact approvals, node progress, fixture outputs and hash-linked events. A separately running worker advances approved deterministic nodes without client requests. The worker can be reopened against the same state. A fixture cancellation or stop is an explicit operator action. The database is not a production authentication system.
+
+## Production architecture to implement
+
+| Capability | Required contract |
+| --- | --- |
+| Persistent run | Stable objective ID, immutable graph revision, durable checkpoint, terminal state and receipt |
+| Scheduler | Durable time/event trigger, missed-run policy, idempotency key, owner, timezone and resource limits |
+| Parallel work | Dependency graph, resource leases, fencing tokens, bounded concurrency and fair scheduling |
+| Pause and resume | Stop at explicit safe boundary; preserve in-flight uncertainty; re-verify before retry |
+| Model handoff | Provider identity, allowed context, explicit consent, available model and capability selection |
+| Model failover | Only preauthorized providers; no automatic data-residency change; reasoning nodes pause if unavailable |
+| Budgets | Per-objective CPU, memory, token, monetary, time and retry limits; stop before exceeded |
+| Emergency stop | Revoke future execution leases, cancel safe work and record partial outcomes |
+| Notifications | Completion, failed verification, approval required, resource or provider unavailable |
+| Recovery | Restart checkpoint, idempotent replay, independently verified actual external state; no duplicate consequential effects |
+
+Closing a client differs from shutting down the runtime host. No local execution occurs while the host is off. Use a separately powered remote runtime for that requirement. Deterministic fixture execution is not general intelligence. Production graph steps must use the existing native ARC authority model and ledger rather than the fixture state store.
+
+
+---
+
+## Source: docs/reference/CAPABILITIES.md
+
+# Generated capability inventory
+
+Generated from `arc_cli/registry.json`; do not edit manually. Registry classification is not independent runtime verification.
+
+Schema: `arc.registry/v3`
+Registry Git blob: `13a8a06770c46ff5ad0edda393b33901d000ce40`
+
+Commands: **705** (50 experimental, 611 operational, 44 planned).
+
+| Command ID | Command | Domain | Effect | Maturity |
+| --- | --- | --- | --- | --- |
+| actor.list | actor list | governance | observe | operational |
+| actor.register | actor register | governance | mutate | operational |
+| actor.revoke | actor revoke | governance | mutate | operational |
+| alarm.history | alarm history | observability | observe | operational |
+| alarm.list | alarm list | observability | observe | operational |
+| alarm.show | alarm show | observability | observe | operational |
+| animation.sample | animation sample | junior | mutate | operational |
+| approval.approve | approval approve | governance | mutate | operational |
+| approval.list | approval list | governance | observe | operational |
+| approval.reject | approval reject | governance | mutate | operational |
+| approval.request | approval request | governance | record | operational |
+| approval.show | approval show | governance | observe | operational |
+| artifact.define | artifact define | library | record | operational |
+| artifact.history | artifact history | library | observe | operational |
+| artifact.search | artifact search | library | observe | operational |
+| artifact.show | artifact show | library | observe | operational |
+| assertion.contradict | assertion contradict | library | record | operational |
+| assertion.corroborate | assertion corroborate | library | record | operational |
+| assertion.expire | assertion expire | library | record | operational |
+| assertion.investigate | assertion investigate | library | record | operational |
+| assertion.observe | assertion observe | library | record | operational |
+| assertion.show | assertion show | library | observe | operational |
+| assertion.supersede | assertion supersede | library | record | operational |
+| audit.close | audit close | work | mutate | operational |
+| audit.link | audit link | work | mutate | operational |
+| audit.list | audit list | work | observe | operational |
+| audit.note | audit note | work | record | operational |
+| audit.open | audit open | work | record | operational |
+| audit.run | audit run | audit | record | operational |
+| authority.grant | authority grant | governance | mutate | operational |
+| authority.list | authority list | governance | observe | operational |
+| authority.revoke | authority revoke | governance | mutate | operational |
+| aws.apigateway.apis | aws apigateway apis | cloud | observe | operational |
+| aws.apigatewayv2.apis | aws apigatewayv2 apis | cloud | observe | operational |
+| aws.cloudformation.stacks | aws cloudformation stacks | cloud | observe | operational |
+| aws.cloudfront.distributions | aws cloudfront distributions | cloud | observe | operational |
+| aws.cloudwatch.alarms | aws cloudwatch alarms | cloud | observe | operational |
+| aws.codebuild.projects | aws codebuild projects | cloud | observe | operational |
+| aws.codepipeline.pipelines | aws codepipeline pipelines | cloud | observe | operational |
+| aws.cognito.pools | aws cognito pools | cloud | observe | operational |
+| aws.dynamodb.tables | aws dynamodb tables | cloud | observe | operational |
+| aws.ecr.repositories | aws ecr repositories | cloud | observe | operational |
+| aws.ecs.clusters | aws ecs clusters | cloud | observe | operational |
+| aws.eventbridge.buses | aws eventbridge buses | cloud | observe | operational |
+| aws.graph | aws graph | cloud | observe | operational |
+| aws.health.events | aws health events | cloud | observe | operational |
+| aws.iam.roles | aws iam roles | cloud | observe | operational |
+| aws.identity | aws identity | cloud | observe | operational |
+| aws.inventory | aws inventory | cloud | observe | operational |
+| aws.lambda.functions | aws lambda functions | cloud | observe | operational |
+| aws.logs.groups | aws logs groups | cloud | observe | operational |
+| aws.network.security-groups | aws network security-groups | cloud | observe | operational |
+| aws.network.subnets | aws network subnets | cloud | observe | operational |
+| aws.network.vpcs | aws network vpcs | cloud | observe | operational |
+| aws.opensearch.domains | aws opensearch domains | cloud | observe | operational |
+| aws.route53.zones | aws route53 zones | cloud | observe | operational |
+| aws.s3.buckets | aws s3 buckets | cloud | observe | operational |
+| aws.secrets.metadata | aws secrets metadata | cloud | observe | operational |
+| aws.sqs.queues | aws sqs queues | cloud | observe | operational |
+| aws.stepfunctions.state-machines | aws stepfunctions state-machines | cloud | observe | operational |
+| aws.waf.web-acls | aws waf web-acls | cloud | observe | operational |
+| backup.prune | backup prune | continuity | destructive | planned |
+| backup.restore | backup restore | continuity | consequential | planned |
+| backup.run | backup run | continuity | consequential | operational |
+| backup.snapshots | backup snapshots | continuity | observe | operational |
+| backup.status | backup status | continuity | observe | operational |
+| backup.verify | backup verify | continuity | observe | planned |
+| browser.accessibility | browser accessibility | browser | observe | operational |
+| browser.artifacts | browser artifacts | browser | observe | operational |
+| browser.audit | browser audit | browser | observe | operational |
+| browser.console | browser console | browser | observe | operational |
+| browser.content | browser content | browser | observe | operational |
+| browser.devices | browser devices | browser | observe | operational |
+| browser.emulate | browser emulate | browser | observe | operational |
+| browser.extract | browser extract | browser | observe | operational |
+| browser.inspect | browser inspect | browser | observe | operational |
+| browser.links | browser links | browser | observe | operational |
+| browser.metadata | browser metadata | browser | observe | operational |
+| browser.metrics | browser metrics | browser | observe | operational |
+| browser.network | browser network | browser | observe | operational |
+| browser.pdf | browser pdf | browser | record | operational |
+| browser.performance | browser performance | browser | observe | operational |
+| browser.screenshot | browser screenshot | browser | record | operational |
+| browser.selector-test | browser selector-test | browser | observe | operational |
+| browser.session | browser session | browser | observe | operational |
+| browser.smoke | browser smoke | browser | record | operational |
+| browser.snapshot | browser snapshot | browser | record | operational |
+| browser.status | browser status | browser | observe | operational |
+| browser.test | browser test | browser | observe | operational |
+| browser.view | browser view | browser | observe | operational |
+| browser.watch | browser watch | browser | record | operational |
+| canopy.status | canopy status | observability | observe | operational |
+| capability.define | capability define | library | record | operational |
+| capability.history | capability history | library | observe | operational |
+| capability.maturity | capability maturity | library | observe | operational |
+| capability.resilience | capability resilience | library | observe | operational |
+| capability.search | capability search | library | observe | operational |
+| capability.show | capability show | library | observe | operational |
+| capstone.advance | capstone advance | capstone | mutate | operational |
+| capstone.gate | capstone gate | capstone | consequential | operational |
+| capstone.next | capstone next | capstone | observe | operational |
+| capstone.status | capstone status | capstone | observe | operational |
+| captain.brief | captain brief | governance | observe | operational |
+| captain.events | captain events | governance | observe | operational |
+| captain.log | captain log | governance | record | operational |
+| change.preview | change preview | governance | observe | operational |
+| channel.status | channel status | messaging | observe | operational |
+| ci.local | ci local | ci | record | operational |
+| command.examples | command examples | command | observe | operational |
+| command.explain | command explain | command | observe | operational |
+| command.list | command list | governance | observe | operational |
+| command.search | command search | governance | observe | operational |
+| command.show | command show | governance | observe | operational |
+| command.validate | command validate | governance | observe | operational |
+| company.audit | company audit | company | observe | operational |
+| company.automation | company automation | company | observe | operational |
+| company.decision-template | company decision-template | company | observe | operational |
+| company.doctrine | company doctrine | company | observe | operational |
+| company.growth | company growth | company | observe | operational |
+| company.lifecycles | company lifecycles | company | observe | operational |
+| company.objects | company objects | company | observe | operational |
+| company.projections | company projections | company | observe | operational |
+| completion.generate | completion generate | command | observe | operational |
+| container.exec | container exec | container | consequential | planned |
+| container.list | container list | container | observe | operational |
+| container.logs | container logs | container | observe | operational |
+| container.restart | container restart | container | consequential | experimental |
+| container.show | container show | container | observe | operational |
+| container.start | container start | container | consequential | experimental |
+| container.stop | container stop | container | consequential | experimental |
+| context.show | context | governance | observe | operational |
+| corpus.ingest | corpus ingest | junior | mutate | experimental |
+| corpus.preflight | corpus preflight | junior | record | operational |
+| corpus.search | corpus search | junior | observe | operational |
+| corpus.status | corpus status | junior | observe | operational |
+| cost.breakdown | cost breakdown | observability | observe | operational |
+| cost.status | cost status | product | observe | operational |
+| coverage.status | coverage status | governance | observe | operational |
+| data.aws | data aws | product | observe | operational |
+| data.ga4 | data ga4 | product | observe | operational |
+| data.gsc | data gsc | product | observe | operational |
+| database.backup | database backup | database | consequential | planned |
+| database.list | database list | database | observe | operational |
+| database.query | database query | database | observe | operational |
+| database.restore | database restore | database | destructive | planned |
+| database.status | database status | database | observe | operational |
+| decision.compare | decision compare | library | observe | operational |
+| decision.explain | decision explain | library | observe | operational |
+| decision.optionality | decision optionality | library | observe | operational |
+| decision.record | decision record | library | record | operational |
+| decision.replay | decision replay | library | observe | operational |
+| deck.sample | deck sample | junior | mutate | operational |
+| design.catalog | design catalog | junior | observe | operational |
+| design.pipeline-verify | design pipeline-verify | junior | mutate | operational |
+| design.plan-post | design plan-post | junior | observe | operational |
+| design.plan-sample-deck | design plan-sample-deck | junior | observe | operational |
+| design.render-brief | design render-brief | junior | mutate | operational |
+| design.render-deck | design render-deck | junior | mutate | operational |
+| design.render-themed-brief | design render-themed-brief | junior | mutate | operational |
+| design.sample-cartoon | design sample-cartoon | junior | mutate | operational |
+| design.sample-deck | design sample-deck | junior | mutate | operational |
+| design.sample-post | design sample-post | junior | mutate | operational |
+| design.themes | design themes | junior | observe | operational |
+| digest.daily | digest daily | governance | observe | operational |
+| digest.weekly | digest weekly | governance | observe | operational |
+| dlq.depth | dlq depth | storage | observe | operational |
+| dlq.list | dlq list | storage | observe | operational |
+| dlq.redrive | dlq redrive | storage | consequential | operational |
+| docker.network.create | docker-network create | network | mutate | experimental |
+| docker.network.list | docker-network list | network | observe | operational |
+| docker.network.remove | docker-network remove | network | destructive | experimental |
+| docker.network.show | docker-network show | network | observe | operational |
+| dojo.grade | dojo grade | junior | record | operational |
+| dojo.orchestrator_test | dojo orchestrator-test | junior | record | operational |
+| dojo.report | dojo report | junior | observe | operational |
+| dojo.run | dojo run | junior | mutate | operational |
+| dojo.trend | dojo trend | junior | observe | operational |
+| edge.routes | edge routes | edge | observe | operational |
+| edge.status | edge status | edge | observe | operational |
+| edge.tls | edge tls | edge | observe | operational |
+| endpoint.list | endpoint list | network | observe | operational |
+| endpoint.probe | endpoint probe | network | observe | operational |
+| environment.define | environment define | library | record | operational |
+| environment.history | environment history | library | observe | operational |
+| environment.search | environment search | library | observe | operational |
+| environment.show | environment show | library | observe | operational |
+| etl.list | etl list | corpus | observe | operational |
+| expansion.list | expansion list | product | observe | operational |
+| expansion.next | expansion next | product | observe | operational |
+| expansion.seed | expansion seed | product | record | operational |
+| expansion.status | expansion status | product | observe | operational |
+| expansion.update | expansion update | product | mutate | operational |
+| experience.run | experience run | product | observe | operational |
+| factory.agent.drain | agent drain | governance | mutate | operational |
+| factory.agent.heartbeat | agent heartbeat | governance | record | operational |
+| factory.agent.list | agent list | governance | observe | operational |
+| factory.agent.register | agent register | governance | record | operational |
+| factory.agent.revoke | agent revoke | governance | mutate | operational |
+| factory.audit.full | audit full | governance | observe | operational |
+| factory.briefing | briefing | governance | observe | operational |
+| factory.broker.capability-grant | broker capability-grant | governance | record | operational |
+| factory.broker.handoff-accept | broker handoff-accept | governance | record | operational |
+| factory.broker.handoff-create | broker handoff-create | governance | record | operational |
+| factory.broker.job-assign | broker job-assign | governance | mutate | operational |
+| factory.broker.job-claim | broker job-claim | governance | record | operational |
+| factory.broker.job-create | broker job-create | governance | record | operational |
+| factory.broker.job-rollback | broker job-rollback | governance | mutate | operational |
+| factory.broker.job-start | broker job-start | governance | record | operational |
+| factory.broker.job-status | broker job-status | governance | observe | operational |
+| factory.broker.job-verify | broker job-verify | governance | record | operational |
+| factory.command.score | command score | governance | observe | operational |
+| factory.context.packet | context packet | governance | observe | operational |
+| factory.data.status | data status | observability | observe | operational |
+| factory.eval | eval | governance | observe | operational |
+| factory.evidence | evidence | governance | observe | operational |
+| factory.guide | guide | governance | observe | operational |
+| factory.halt | halt | governance | consequential | operational |
+| factory.impact | impact | governance | observe | operational |
+| factory.ledger.reconcile | ledger reconcile | governance | consequential | operational |
+| factory.next | next | governance | observe | operational |
+| factory.orchestration.status | orchestration status | governance | observe | operational |
+| factory.overview | overview | governance | observe | operational |
+| factory.palette | palette | governance | observe | operational |
+| factory.plan.compile | plan compile | governance | record | operational |
+| factory.plan.view | plan view | governance | observe | operational |
+| factory.policy.agent-event | policy agent-event | governance | record | operational |
+| factory.policy.freeze | policy freeze | governance | consequential | operational |
+| factory.policy.ownership-set | policy ownership-set | governance | record | operational |
+| factory.policy.ownership-show | policy ownership-show | governance | observe | operational |
+| factory.policy.status | policy status | governance | observe | operational |
+| factory.replay | replay | governance | observe | operational |
+| factory.schedule | schedule recommend | governance | observe | operational |
+| factory.search | search | knowledge | observe | operational |
+| factory.self.audit | self audit | governance | observe | operational |
+| factory.share | share | governance | record | operational |
+| factory.simulate | simulate | governance | observe | operational |
+| factory.tour | tour | governance | observe | operational |
+| factory.trace | trace | governance | observe | operational |
+| factory.why | why | governance | observe | operational |
+| factory.work.offer | work offer | governance | record | operational |
+| factory.work.take | work take | governance | mutate | operational |
+| feedback.run | feedback run | governance | mutate | experimental |
+| file.hash | file hash | filesystem | observe | operational |
+| file.list | file list | filesystem | observe | operational |
+| file.remove | file remove | system | destructive | planned |
+| file.search | file search | filesystem | observe | operational |
+| file.show | file show | filesystem | observe | operational |
+| file.write | file write | system | mutate | planned |
+| finding.close | finding close | work | mutate | operational |
+| finding.create | finding create | work | record | operational |
+| finding.list | finding list | work | observe | operational |
+| finding.receipts | finding receipts | work | observe | operational |
+| fleet.beacon | fleet beacon | fleet | observe | operational |
+| fleet.enroll | fleet enroll | device | mutate | experimental |
+| fleet.list | fleet list | device | observe | operational |
+| fleet.publish | fleet publish | device | consequential | operational |
+| fleet.retire | fleet retire | device | destructive | experimental |
+| fleet.task | fleet task | device | consequential | experimental |
+| fleet.verify | fleet verify | device | observe | operational |
+| forge.acquire.v3 | forge acquire | forge | record | operational |
+| forge.adapter.v3 | forge adapter | forge | record | operational |
+| forge.build | forge build | product | observe | experimental |
+| forge.doctor | forge doctor | product | observe | operational |
+| forge.env | forge env | product | observe | operational |
+| forge.promote.v3 | forge promote | forge | consequential | operational |
+| forge.publish | forge publish | product | consequential | experimental |
+| forge.qualify.v3 | forge qualify | forge | record | operational |
+| forge.stage | forge stage | product | consequential | experimental |
+| forge.test | forge test | product | observe | operational |
+| governor.history | governor history | junior | observe | operational |
+| governor.run | governor run | junior | consequential | planned |
+| group.list | group list | identity | observe | operational |
+| group.show | group show | identity | observe | operational |
+| growth.status | growth status | product | observe | operational |
+| hardware.pci | hardware pci | system | observe | operational |
+| hardware.usb | hardware usb | system | observe | operational |
+| helm.list | helm list | compute | observe | operational |
+| history.show | history show | governance | observe | operational |
+| identity.session.issue | identity session issue | governance | record | operational |
+| identity.session.revoke | identity session revoke | governance | mutate | operational |
+| identity.show | identity show | governance | observe | operational |
+| image.history | image history | compute | observe | operational |
+| image.list | image list | compute | observe | operational |
+| image.pull | image pull | compute | consequential | experimental |
+| image.remove | image remove | compute | destructive | experimental |
+| image.sample-post | image sample-post | junior | mutate | operational |
+| image.show | image show | compute | observe | operational |
+| implementation.define | implementation define | library | record | operational |
+| implementation.history | implementation history | library | observe | operational |
+| implementation.search | implementation search | library | observe | operational |
+| implementation.show | implementation show | library | observe | operational |
+| incident.close | incident close | operations | mutate | operational |
+| incident.list | incident list | operations | observe | operational |
+| incident.mitigate | incident mitigate | operations | record | operational |
+| incident.note | incident note | operations | record | operational |
+| incident.open | incident open | operations | record | operational |
+| incident.status | incident status | operations | observe | operational |
+| intel.status | intel status | observability | observe | operational |
+| intent.execute | do | governance | observe | operational |
+| intent.plan | intent plan | governance | observe | operational |
+| intent.submit | intent submit | junior | record | operational |
+| interface.define | interface define | library | record | operational |
+| interface.history | interface history | library | observe | operational |
+| interface.search | interface search | library | observe | operational |
+| interface.show | interface show | library | observe | operational |
+| internet.api | internet api | internet | observe | operational |
+| internet.archive | internet archive | internet | observe | operational |
+| internet.audit | internet audit | internet | observe | operational |
+| internet.dns | internet dns | internet | observe | operational |
+| internet.document | internet document | internet | observe | operational |
+| internet.feed | internet feed | internet | observe | operational |
+| internet.fetch | internet fetch | internet | observe | operational |
+| internet.git | internet git | internet | observe | operational |
+| internet.head | internet head | internet | observe | operational |
+| internet.links | internet links | internet | observe | operational |
+| internet.research | internet research | internet | observe | operational |
+| internet.robots | internet robots | internet | observe | operational |
+| internet.search | internet search | internet | observe | operational |
+| internet.sitemap | internet sitemap | internet | observe | operational |
+| job.list | job list | junior | observe | operational |
+| job.resolve | job resolve | junior | mutate | operational |
+| job.run | job run | junior | consequential | experimental |
+| job.show | job show | junior | observe | operational |
+| junior.ask | junior ask | junior | observe | operational |
+| junior.ask_as | junior ask-as | junior | observe | operational |
+| junior.board | junior board | junior | observe | operational |
+| junior.chat | junior chat | junior | observe | operational |
+| junior.deck | junior deck | junior | observe | operational |
+| junior.dojo.cycle | junior dojo-cycle | junior | mutate | operational |
+| junior.dojo.install | junior dojo-install | junior | consequential | experimental |
+| junior.focus | junior focus | junior | observe | operational |
+| junior.gate.browser-server | junior gate browser-server | junior | mutate | operational |
+| junior.gate.company-runtime | junior gate company-runtime | junior | mutate | operational |
+| junior.gate.department | junior gate department | junior | mutate | operational |
+| junior.gate.dojo | junior gate dojo | junior | mutate | operational |
+| junior.gate.focus | junior gate focus | junior | mutate | operational |
+| junior.gate.internet | junior gate internet | junior | mutate | operational |
+| junior.gate.j3 | junior gate j3 | junior | mutate | operational |
+| junior.gate.j5 | junior gate j5 | junior | mutate | operational |
+| junior.gate.j6 | junior gate j6 | junior | mutate | operational |
+| junior.gate.j7 | junior gate j7 | junior | mutate | operational |
+| junior.gate.j8 | junior gate j8 | junior | mutate | operational |
+| junior.gate.j9 | junior gate j9 | junior | mutate | operational |
+| junior.gate.jl | junior gate jl | junior | mutate | operational |
+| junior.gate.jo | junior gate jo | junior | mutate | operational |
+| junior.gate.jo59 | junior gate jo59 | junior | mutate | operational |
+| junior.gate.memory | junior gate memory | junior | mutate | operational |
+| junior.gate.model-router | junior gate model-router | junior | mutate | operational |
+| junior.gate.orch | junior gate orch | junior | mutate | operational |
+| junior.gate.seq | junior gate seq | junior | mutate | operational |
+| junior.loop.install | junior loop-install | junior | consequential | experimental |
+| junior.memory | junior memory | junior | observe | operational |
+| junior.memory_consolidate | junior memory consolidate | junior | mutate | operational |
+| junior.prompt | junior prompt | junior | observe | operational |
+| junior.state | junior state | junior | observe | operational |
+| junior.status | junior status | junior | observe | operational |
+| junior.trace | junior trace | junior | observe | operational |
+| junior.trace_index | junior trace-index | junior | mutate | operational |
+| kernel.list | kernel list | system | observe | operational |
+| kernel.set | kernel set | system | consequential | planned |
+| kernel.show | kernel show | system | observe | operational |
+| key.check | key check | security | record | operational |
+| key.list | key list | security | observe | operational |
+| key.register | key register | security | mutate | operational |
+| knowledge.define | knowledge define | library | record | operational |
+| knowledge.history | knowledge history | library | observe | operational |
+| knowledge.search | knowledge search | library | observe | operational |
+| knowledge.show | knowledge show | library | observe | operational |
+| kubernetes.namespaces | kubernetes namespaces | compute | observe | operational |
+| kubernetes.resources | kubernetes resources | compute | observe | operational |
+| kubernetes.status | kubernetes status | compute | observe | operational |
+| lambda.config | lambda config | observability | observe | operational |
+| lambda.list | lambda list | observability | observe | operational |
+| lambda.logs | lambda logs | observability | observe | operational |
+| learning.compatibility | learning compatibility | learning | record | operational |
+| learning.confidence-refresh | learning confidence-refresh | learning | record | operational |
+| learning.failure | learning failure | learning | record | operational |
+| learning.record | learning record | learning | record | operational |
+| learning.recovery | learning recovery | learning | record | operational |
+| library.acquisition.catalogs.seed.v3 | library catalogs seed | library | record | operational |
+| library.acquisition.enqueue.v3 | library acquisition enqueue | library | record | operational |
+| library.acquisition.poll.v3 | library acquisition poll | library | record | operational |
+| library.acquisition.retry-promotions.v3 | library acquisition retry | library | record | operational |
+| library.acquisition.run.v3 | library acquisition run | library | record | operational |
+| library.acquisition.source.register.v3 | library source register | library | record | operational |
+| library.acquisition.sources.v3 | library source list | library | observe | operational |
+| library.acquisition.status.v3 | library acquisition status | library | observe | operational |
+| library.coverage.v3 | library coverage | library | observe | operational |
+| library.entity.put | library entity put | library | record | operational |
+| library.entropy.v3 | library entropy | library | observe | operational |
+| library.foundation.seed.v3 | library foundation seed | library | record | operational |
+| library.history.v3 | library history | library | observe | operational |
+| library.inventory.v3 | library inventory | library | observe | operational |
+| library.list | library list | library | observe | operational |
+| library.maturity.v3 | library maturity | library | observe | operational |
+| library.resilience.v3 | library resilience | library | observe | operational |
+| library.resolve.v3 | library resolve | library | observe | operational |
+| library.start | library start | library | consequential | planned |
+| library.status | library status | library | observe | operational |
+| library.stop | library stop | library | consequential | planned |
+| library.storage.v3 | library storage status | library | observe | operational |
+| library.sync | library sync | library | consequential | planned |
+| library.verify.v3 | library verify | library | observe | operational |
+| lifecycle.reboot | lifecycle reboot | system | consequential | operational |
+| lifecycle.status | lifecycle status | system | observe | operational |
+| loop.run | loop run | junior | consequential | experimental |
+| loop.status | loop status | junior | observe | operational |
+| lxc.images | lxc images | compute | observe | operational |
+| lxc.list | lxc list | compute | observe | operational |
+| lxc.remove | lxc remove | compute | destructive | experimental |
+| lxc.show | lxc show | compute | observe | operational |
+| lxc.start | lxc start | compute | mutate | experimental |
+| lxc.status | lxc status | compute | observe | operational |
+| lxc.stop | lxc stop | compute | mutate | experimental |
+| maintenance.run | maintenance run | operations | mutate | operational |
+| messaging.mail_queue | messaging mail-queue | messaging | observe | operational |
+| messaging.mqtt_publish | messaging mqtt-publish | messaging | record | planned |
+| messaging.mqtt_subscribe | messaging mqtt-subscribe | messaging | observe | planned |
+| messaging.status | messaging status | messaging | observe | operational |
+| mobile.appium | mobile appium | mobile | consequential | planned |
+| mobile.emulator | mobile emulator | mobile | consequential | planned |
+| mobile.metro | mobile metro | mobile | consequential | planned |
+| mobile.publish | mobile publish | mobile | consequential | planned |
+| mobile.status | mobile status | mobile | observe | operational |
+| mobile.test | mobile test | mobile | observe | planned |
+| model.audit | model audit | model | observe | operational |
+| model.catalog | model catalog | model | observe | operational |
+| model.list | model list | junior | observe | operational |
+| model.metrics | model metrics | model | observe | operational |
+| model.pull | model pull | model | consequential | experimental |
+| model.pull-plan | model pull-plan | model | observe | operational |
+| model.remove | model remove | model | destructive | experimental |
+| model.route | model route | model | observe | operational |
+| model.show | model show | model | observe | operational |
+| model.status | model status | model | observe | operational |
+| model.tools | model tools | model | observe | operational |
+| model.unload | model unload | model | mutate | experimental |
+| model.vision | model vision | model | observe | operational |
+| module.list | module list | system | observe | operational |
+| module.load | module load | system | consequential | experimental |
+| module.show | module show | system | observe | operational |
+| module.unload | module unload | system | consequential | experimental |
+| msc.list | msc list | governance | observe | operational |
+| msc.register | msc register | governance | mutate | operational |
+| msc.show | msc show | governance | observe | operational |
+| msc.template | msc template | governance | observe | operational |
+| msc.update | msc update | governance | mutate | operational |
+| network.dns | network dns | network | observe | operational |
+| network.firewall | network firewall | network | observe | operational |
+| network.interfaces | network interfaces | network | observe | operational |
+| network.listeners | network listeners | network | observe | operational |
+| network.probe | network probe | network | observe | operational |
+| network.routes | network routes | network | observe | operational |
+| network.status | network status | network | observe | operational |
+| objective.define | objective define | library | record | operational |
+| objective.history | objective history | library | observe | operational |
+| objective.search | objective search | library | observe | operational |
+| objective.show | objective show | library | observe | operational |
+| observability.alerts | observability alerts | observability | observe | operational |
+| observability.logs | observability logs | observability | observe | operational |
+| observability.query | observability query | observability | observe | operational |
+| observability.status | observability status | observability | observe | operational |
+| ontology.across | ontology across | product | observe | operational |
+| ontology.down | ontology down | product | observe | operational |
+| ontology.experience | ontology experience | product | observe | operational |
+| ontology.journey | ontology journey | product | observe | operational |
+| ontology.neighbors | ontology neighbors | product | observe | operational |
+| ontology.node | ontology node | product | observe | operational |
+| ontology.page | ontology page | product | observe | operational |
+| ontology.search | ontology search | product | observe | operational |
+| ontology.traverse | ontology traverse | product | observe | operational |
+| ontology.up | ontology up | product | observe | operational |
+| operation.define | operation define | library | record | operational |
+| operation.history | operation history | library | observe | operational |
+| operation.search | operation search | library | observe | operational |
+| operation.show | operation show | library | observe | operational |
+| orient.score | orient score | observability | observe | operational |
+| ownership.show | ownership show | governance | observe | operational |
+| pack.activate | pack activate | library | record | operational |
+| pack.define | pack define | library | record | operational |
+| pack.history | pack history | library | observe | operational |
+| pack.search | pack search | library | observe | operational |
+| pack.show | pack show | library | observe | operational |
+| package.install | package install | system | consequential | planned |
+| package.list | package list | system | observe | operational |
+| package.remove | package remove | system | destructive | planned |
+| package.show | package show | system | observe | operational |
+| package.upgrade | package upgrade | system | consequential | planned |
+| package.verify | package verify | system | observe | operational |
+| pi.fetch | pi fetch | device | mutate | experimental |
+| pi.flash | pi flash | device | destructive | planned |
+| pi.images | pi images | device | observe | operational |
+| pi.provision | pi provision | device | consequential | planned |
+| pilot.efficiency | pilot efficiency | governance | observe | operational |
+| pilot.tune | pilot tune | governance | observe | operational |
+| podman.container.list | podman container-list | compute | observe | operational |
+| podman.image.list | podman image-list | compute | observe | operational |
+| podman.network.list | podman network-list | network | observe | operational |
+| podman.status | podman status | compute | observe | operational |
+| podman.volume.list | podman volume-list | storage | observe | operational |
+| policy.define | policy define | library | record | operational |
+| policy.history | policy history | library | observe | operational |
+| policy.search | policy search | library | observe | operational |
+| policy.show | policy show | library | observe | operational |
+| policy.test | policy test | governance | observe | operational |
+| process.list | process list | system | observe | operational |
+| process.show | process show | system | observe | operational |
+| process.signal | process signal | system | consequential | planned |
+| product.deploy | product deploy | product | consequential | planned |
+| product.readiness | product readiness | product | observe | operational |
+| product.status | product status | product | observe | operational |
+| product.test | product test | product | observe | operational |
+| qualification.define | qualification define | library | record | operational |
+| qualification.history | qualification history | library | observe | operational |
+| qualification.search | qualification search | library | observe | operational |
+| qualification.show | qualification show | library | observe | operational |
+| readiness.audit | readiness audit | governance | observe | operational |
+| readiness.can-admit | readiness can-admit | governance | observe | operational |
+| recipe.define | recipe define | library | record | operational |
+| recipe.history | recipe history | library | observe | operational |
+| recipe.search | recipe search | library | observe | operational |
+| recipe.show | recipe show | library | observe | operational |
+| redact.add | redact add | security | record | operational |
+| redact.patterns | redact patterns | security | observe | operational |
+| redact.scrub | redact scrub | security | observe | operational |
+| redact.test | redact test | security | observe | operational |
+| registry.images | registry images | edge | observe | operational |
+| registry.status | registry status | edge | observe | operational |
+| relation.add | library relation add | library | record | operational |
+| repo.diff | repo diff | product | observe | operational |
+| repo.list | repo list | product | observe | operational |
+| repo.log | repo log | product | observe | operational |
+| repo.status | repo status | product | observe | operational |
+| repo.task.check | repo task check | product | mutate | operational |
+| repo.task.list | repo task list | product | observe | operational |
+| repo.task.run | repo task run | product | consequential | operational |
+| request.list | request list | governance | observe | operational |
+| request.replay | request replay | governance | observe | operational |
+| root.list | root list | filesystem | observe | operational |
+| scheduler.create | scheduler create | system | consequential | planned |
+| scheduler.cron | scheduler cron-list | system | observe | operational |
+| scheduler.remove | scheduler remove | system | destructive | planned |
+| scheduler.status | scheduler status | system | observe | operational |
+| seat.acquire | seat acquire | governance | record | operational |
+| seat.hold | seat hold | governance | mutate | operational |
+| seat.list | seat list | governance | observe | operational |
+| seat.release | seat release | governance | record | operational |
+| security.adversarial.v3 | security adversarial | security | record | operational |
+| security.affected.v3 | security affected-closure | security | observe | operational |
+| security.audit.device | security audit device | security | consequential | experimental |
+| security.audit.lan-owned | security audit lan-owned | security | consequential | experimental |
+| security.bind.v3 | security bind | security | record | operational |
+| security.confrontations | security confrontations | security | observe | operational |
+| security.dependency.v3 | security dependency | security | observe | operational |
+| security.encryption | security encryption | security | observe | operational |
+| security.exception.v3 | security exception | security | consequential | operational |
+| security.harden | security harden | security | consequential | operational |
+| security.intake.v3 | security intake | security | record | operational |
+| security.investigate.v3 | security investigate | security | record | operational |
+| security.nightly.v3 | security nightly | security | record | operational |
+| security.posture.v3 | security posture | security | observe | operational |
+| security.quarantine | security quarantine | security | consequential | operational |
+| security.rescan.v3 | security rescan | security | record | operational |
+| security.revocation.v3 | security revoke | security | consequential | operational |
+| security.runtime.v3 | security runtime | security | record | operational |
+| security.sandbox.v3 | security sandbox | security | record | operational |
+| security.scan | security scan | security | observe | operational |
+| security.static.v3 | security static | security | record | operational |
+| security.status | security status | security | observe | operational |
+| security.update.v3 | security update | security | record | operational |
+| seo.status | seo status | product | observe | operational |
+| service.disable | service disable | system | consequential | planned |
+| service.enable | service enable | system | consequential | planned |
+| service.list | service list | system | observe | operational |
+| service.logs | service logs | system | observe | operational |
+| service.restart | service restart | system | consequential | experimental |
+| service.start | service start | system | consequential | experimental |
+| service.status | service status | system | observe | operational |
+| service.stop | service stop | system | consequential | experimental |
+| session.list | session list | system | observe | operational |
+| smith.findings.v3 | smith findings | security | observe | operational |
+| smith.scan.v3 | smith scan | security | record | operational |
+| smith.status.v3 | smith status | security | observe | operational |
+| snap.list | snap list | system | observe | operational |
+| snap.show | snap show | system | observe | operational |
+| stack.deploy | stack deploy | container | consequential | planned |
+| stack.list | stack list | container | observe | operational |
+| stack.remove | stack remove | container | destructive | experimental |
+| stack.status | stack status | container | observe | operational |
+| storage.deduplicate.v3 | storage deduplicate | storage | record | operational |
+| storage.devices | storage devices | storage | observe | operational |
+| storage.format | storage format | storage | destructive | planned |
+| storage.garbage-collect.v3 | storage garbage-collect | storage | record | operational |
+| storage.health | storage health | storage | observe | operational |
+| storage.mounts | storage mounts | storage | observe | operational |
+| storage.prepare | storage prepare | storage | destructive | planned |
+| storage.rebalance.v3 | storage rebalance | storage | record | operational |
+| storage.scrub.v3 | storage scrub | storage | record | operational |
+| storage.status | storage status | storage | observe | operational |
+| surface.audit | surface audit | system | observe | operational |
+| surface.list | surface list | system | observe | operational |
+| surface.show | surface show | system | observe | operational |
+| swarm.service.list | swarm service list | container | observe | operational |
+| swarm.service.logs | swarm service logs | container | observe | operational |
+| swarm.service.rollback | swarm service rollback | container | consequential | experimental |
+| swarm.service.scale | swarm service scale | container | consequential | experimental |
+| swarm.service.show | swarm service show | container | observe | operational |
+| sysctl.list | sysctl list | system | observe | operational |
+| sysctl.set | sysctl set | system | consequential | experimental |
+| sysctl.show | sysctl show | system | observe | operational |
+| system.doctor | system doctor | system | observe | operational |
+| system.events | system events | system | observe | operational |
+| system.index.build | system index build | system | record | operational |
+| system.inventory | system inventory | system | observe | operational |
+| system.log | system log | system | record | operational |
+| system.reboot.install | system reboot-install | system | consequential | experimental |
+| system.station | system station | system | observe | operational |
+| system.status | system status | system | observe | operational |
+| tasks.list | tasks list | governance | observe | operational |
+| ticket.score | ticket score | audit | observe | operational |
+| timer.list | timer list | system | observe | operational |
+| timer.logs | timer logs | system | observe | operational |
+| timer.status | timer status | system | observe | operational |
+| token.session | token session | governance | observe | operational |
+| token.status | token status | governance | observe | operational |
+| toolchain.status | toolchain status | system | observe | operational |
+| transfer.status | transfer status | governance | observe | operational |
+| unit.disable | unit disable | system | mutate | experimental |
+| unit.enable | unit enable | system | mutate | experimental |
+| unit.list | unit list | system | observe | operational |
+| unit.logs | unit logs | system | observe | operational |
+| unit.mask | unit mask | system | mutate | experimental |
+| unit.restart | unit restart | system | mutate | experimental |
+| unit.show | unit show | system | observe | operational |
+| unit.start | unit start | system | mutate | experimental |
+| unit.stop | unit stop | system | mutate | experimental |
+| unit.unmask | unit unmask | system | mutate | experimental |
+| user.create | user create | system | consequential | planned |
+| user.disable | user disable | system | destructive | planned |
+| user.list | user list | system | observe | operational |
+| user.show | user show | system | observe | operational |
+| vault.list | vault list | security | observe | operational |
+| vault.remove | vault remove | security | destructive | planned |
+| vault.rotate | vault rotate | security | consequential | planned |
+| vault.status | vault status | security | observe | operational |
+| vault.store | vault store | security | consequential | planned |
+| version.define | version define | library | record | operational |
+| version.history | version history | library | observe | operational |
+| version.search | version search | library | observe | operational |
+| version.show | version show | library | observe | operational |
+| video.catalog | video catalog | junior | observe | operational |
+| video.pipeline-verify | video pipeline-verify | junior | mutate | operational |
+| video.plan-sample | video plan-sample | junior | observe | operational |
+| video.render-themed-video | video render-themed-video | junior | mutate | operational |
+| video.render-video | video render-video | junior | mutate | operational |
+| video.sample-video | video sample-video | junior | mutate | operational |
+| vm.create | vm create | compute | consequential | operational |
+| vm.destroy | vm destroy | compute | destructive | operational |
+| vm.images | vm images | compute | observe | operational |
+| vm.ip | vm ip | compute | observe | operational |
+| vm.list | vm list | compute | observe | operational |
+| vm.show | vm show | compute | observe | operational |
+| vm.snapshot | vm snapshot | compute | mutate | experimental |
+| vm.ssh | vm ssh | compute | consequential | planned |
+| vm.start | vm start | compute | consequential | experimental |
+| vm.stop | vm stop | compute | consequential | experimental |
+| voice.catalog | voice catalog | junior | observe | operational |
+| voice.compose | voice compose | junior | observe | operational |
+| voice.convert-sample | voice convert-sample | junior | observe | operational |
+| voice.create-sample | voice create-sample | junior | observe | operational |
+| voice.demo | voice demo | junior | observe | operational |
+| voice.deploy | voice deploy | junior | consequential | planned |
+| voice.junior-profile | voice junior-profile | junior | observe | operational |
+| voice.pipeline-verify | voice pipeline-verify | junior | mutate | operational |
+| voice.render-sample | voice render-sample | junior | mutate | operational |
+| voice.revoke | voice revoke | junior | mutate | planned |
+| voice.train-authorized | voice train-authorized | junior | consequential | planned |
+| voice.train-sample | voice train-sample | junior | observe | operational |
+| volume.create | volume create | storage | mutate | experimental |
+| volume.list | volume list | storage | observe | operational |
+| volume.remove | volume remove | storage | destructive | experimental |
+| volume.show | volume show | storage | observe | operational |
+| vpn.provision | vpn provision | network | consequential | planned |
+| vpn.status | vpn status | network | observe | operational |
+| vpn.wireguard | vpn wireguard | network | observe | operational |
+| work.approve | work approve | work | mutate | operational |
+| work.check | work check | work | record | operational |
+| work.checkin | work checkin | work | record | operational |
+| work.claim | work claim | work | mutate | operational |
+| work.complete | work complete | work | mutate | operational |
+| work.from_plan | work from-plan | work | mutate | operational |
+| work.generate.benchmark | work generate benchmark | factory | record | operational |
+| work.generate.coverage | work generate coverage | factory | record | operational |
+| work.generate.entropy | work generate entropy | factory | record | operational |
+| work.generate.repair | work generate repair | factory | record | operational |
+| work.generate.resilience | work generate resilience | factory | record | operational |
+| work.generate.retirement | work generate retirement | factory | record | operational |
+| work.generate.security | work generate security | factory | record | operational |
+| work.generate.upgrade | work generate upgrade | factory | record | operational |
+| work.intake | work intake | work | observe | operational |
+| work.next | work next | work | observe | operational |
+| work.propose | work propose | work | record | operational |
+| work.queue | work queue | work | observe | operational |
+| work.scope | work scope | work | mutate | operational |
+| worker.loop | worker loop | governance | mutate | operational |

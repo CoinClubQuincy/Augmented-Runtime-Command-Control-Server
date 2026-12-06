@@ -1,0 +1,15 @@
+# Roadmap and release acceptance
+
+| Area | Current source or fixture evidence | Remaining gate |
+| --- | --- | --- |
+| Persistent fixture objectives | SQLite graph, checkpoints, independent worker and client tests | Integrate with native Factory/Library/dispatcher, restart supervision and cross-model handoffs |
+| Seven demonstrations | Deterministic virtual records, separate postconditions | Actual registered providers, physical files, immutable tests, failure feedback and independent receipts |
+| Desktop | Tkinter reference client, native local launcher | Tauri shell, graph canvas, installers, UX accessibility, native credential vault, full OS tests |
+| Model integration | Explicit one-message Ollama and OpenAI adapters | Streaming, provider-specific authentication, governed tool calls, budgets and failover; live tests |
+| MCP | Optional fixture-only SDK adapter | SDK protocol verification, native capability access, permission-scoped remote service |
+| Continuous objectives | Fixture worker | Persistent recurrence, event triggers, leases, budgets, pause/resume, retries, notifications and scheduling |
+| Macro graph | Documented objective-to-capability ontology and deterministic fixture loop | Dynamic planning, cross-domain capability composition and bounded feedback through native authority |
+| Security | Existing policy and integrity source; fixture negative tests | Public exposure review, full secret-history scan, dependency audit, independent adversarial testing |
+| Public release | Review branch, docs and source | License decision, clean machine tests, CI results, reviewed PR and verified release |
+
+Do not mark a feature complete because a registry entry, design diagram, fixture test or provider return exists. Record the exact commit, test environment, observed outcome and limitations.

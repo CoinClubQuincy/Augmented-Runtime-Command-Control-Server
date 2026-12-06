@@ -1,0 +1,59 @@
+name: Portfolio readiness
+on:
+  pull_request:
+  push:
+    branches: [portfolio/presentation-readiness]
+permissions:
+  contents: read
+jobs:
+  isolated-portfolio:
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            python: '3.10'
+          - os: ubuntu-latest
+            python: '3.12'
+          - os: macos-latest
+            python: '3.12'
+          - os: windows-latest
+            python: '3.12'
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python scripts/generate_portfolio_docs.py --check
+      - run: python -m unittest discover -s tests -p 'test_portfolio*.py' -v
+      - run: python -m arc_cli.portfolio_demo --scenario all
+      - run: python -m py_compile arc_cli/portfolio_desktop.py arc_cli/portfolio_mcp.py
+
+  desktop-bundle:
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y xvfb xauth python3-tk
+      - run: python -m pip install -r requirements-desktop-build.txt
+      - if: runner.os == 'Linux'
+        run: xvfb-run -a python scripts/build_desktop.py --smoke
+      - if: runner.os != 'Linux'
+        run: python scripts/build_desktop.py --smoke
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ARC-Desktop-${{ runner.os }}
+          path: |
+            dist/ARC-Desktop-*.zip
+            dist/ARC-Desktop-*.tar.gz
+          if-no-files-found: error
