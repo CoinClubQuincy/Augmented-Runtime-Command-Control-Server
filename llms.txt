@@ -1,6 +1,6 @@
 # ARC — Augmented Runtime Command & Control
 
-> Governed computing and AI orchestration. Persistent objectives outlive their initiating model client while the runtime remains online. Public review branch; distinguish fixture behavior from native runtime and roadmap.
+> Governed computing and AI orchestration. Persistent objectives outlive their initiating model client while the runtime remains online. Public pre-release; distinguish fixture behavior from native runtime and roadmap.
 
 ## Start here
 - [README](README.md)
@@ -10,6 +10,7 @@
 - [Persistent graph quickstart](docs/PORTFOLIO-GRAPH-QUICKSTART.md)
 - [Desktop and MCP quickstart](docs/PORTFOLIO-DESKTOP.md)
 - [Desktop design](docs/portfolio/DESKTOP-DESIGN.md)
+- [NetRunner mobile client and gateway](docs/NETRUNNER.md)
 - [Capability inventory](docs/reference/CAPABILITIES.md)
 - [Roadmap](docs/portfolio/ROADMAP.md)
 - [Verification](docs/portfolio/VERIFICATION.md)

@@ -1,6 +1,6 @@
 # Build and run ARC Desktop (fixture edition)
 
-This branch adds native desktop bundle generation. Builds are unsigned development archives, not production installers. The fixture worker never invokes live infrastructure providers.
+The repository includes native desktop bundle generation. Builds are unsigned development archives, not production installers. The fixture worker never invokes live infrastructure providers.
 
 | OS | Launcher inside the extracted archive |
 | --- | --- |
@@ -14,14 +14,14 @@ Download artifacts only from successful [portfolio workflow runs](https://github
 
 Windows PowerShell:
 ```powershell
-git clone --branch portfolio/presentation-readiness https://github.com/CoinClubQuincy/Augmented-Runtime-Command-Control-Server.git
+git clone https://github.com/CoinClubQuincy/Augmented-Runtime-Command-Control-Server.git
 Set-Location Augmented-Runtime-Command-Control-Server
 py -3 -m arc_cli.portfolio_desktop
 ```
 
 macOS/Linux:
 ```bash
-git clone --branch portfolio/presentation-readiness https://github.com/CoinClubQuincy/Augmented-Runtime-Command-Control-Server.git
+git clone https://github.com/CoinClubQuincy/Augmented-Runtime-Command-Control-Server.git
 cd Augmented-Runtime-Command-Control-Server
 python3 -m arc_cli.portfolio_desktop
 ```

@@ -17,7 +17,7 @@ flowchart TD
   R -->|Reopen or reconnect| C
 ```
 
-The portable fixture worker on this branch demonstrates durable checkpoints, independent execution and reconnection. It does not yet prove cross-provider reasoning handoff or arbitrary live-runtime graph persistence. See [continuity architecture and acceptance gates](../../docs/portfolio/CONTINUITY.md).
+The portable fixture worker in this repository demonstrates durable checkpoints, independent execution and reconnection. It does not yet prove cross-provider reasoning handoff or arbitrary live-runtime graph persistence. See [continuity architecture and acceptance gates](../../docs/portfolio/CONTINUITY.md).
 
 ## What is ARC?
 

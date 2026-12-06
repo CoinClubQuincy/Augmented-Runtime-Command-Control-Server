@@ -2,10 +2,10 @@
 
 ## Five-minute demonstration
 
-The isolated governance demonstration requires Python 3.10+ and a checkout of the repository containing the presentation-readiness changes. It uses only Python's standard library; no external AI model, account, root privileges, service startup or credentials are required.
+The isolated governance demonstration requires Python 3.10+ and a checkout of this repository. It uses only Python's standard library; no external AI model, account, root privileges, service startup or credentials are required.
 
 ```bash
-git clone --branch portfolio/presentation-readiness https://github.com/CoinClubQuincy/Augmented-Runtime-Command-Control-Server.git
+git clone https://github.com/CoinClubQuincy/Augmented-Runtime-Command-Control-Server.git
 cd Augmented-Runtime-Command-Control-Server
 python3 --version
 python3 -m arc_cli.portfolio_demo --scenario all

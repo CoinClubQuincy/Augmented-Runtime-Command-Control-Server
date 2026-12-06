@@ -64,7 +64,7 @@ flowchart TD
   R -->|Reopen or reconnect| C
 ```
 
-The portable fixture worker on this branch demonstrates durable checkpoints, independent execution and reconnection. It does not yet prove cross-provider reasoning handoff or arbitrary live-runtime graph persistence. See [continuity architecture and acceptance gates](docs/portfolio/CONTINUITY.md).
+The portable fixture worker in this repository demonstrates durable checkpoints, independent execution and reconnection. It does not yet prove cross-provider reasoning handoff or arbitrary live-runtime graph persistence. See [continuity architecture and acceptance gates](docs/portfolio/CONTINUITY.md).
 
 ## What is ARC?
 
@@ -131,10 +131,10 @@ A registry label of **operational** indicates a declared maturity classification
 
 ## Five-minute demonstration
 
-The isolated governance demonstration requires Python 3.10+ and a checkout of the repository containing the presentation-readiness changes. It uses only Python's standard library; no external AI model, account, root privileges, service startup or credentials are required.
+The isolated governance demonstration requires Python 3.10+ and a checkout of this repository. It uses only Python's standard library; no external AI model, account, root privileges, service startup or credentials are required.
 
 ```bash
-git clone --branch portfolio/presentation-readiness https://github.com/CoinClubQuincy/Augmented-Runtime-Command-Control-Server.git
+git clone https://github.com/CoinClubQuincy/Augmented-Runtime-Command-Control-Server.git
 cd Augmented-Runtime-Command-Control-Server
 python3 --version
 python3 -m arc_cli.portfolio_demo --scenario all
@@ -539,15 +539,17 @@ migrations/                     State migration artifacts
 patches/                        Engineering patch records
 scripts/                        Installation and generation utilities
 systemd/                        Host-specific service and timer definitions
-tests/                          CLI, Library and portfolio tests
+tests/                          CLI, Library, NetRunner gateway and portfolio tests
 docs/                           Technical specifications and public guides
+netrunner/                      NetRunner host-routing reference policy
+netrunner_gateway/              Read-only NetRunner gateway: observations, durable jobs, client contract
 projection_api.py               Read projection interface
 pyproject.toml                  Package metadata
 llms.txt                        AI-oriented documentation index
 llms-full.txt                   Generated consolidated public context
 ```
 
-The documentation generator maintains the consolidated context and capability inventory from the checkout. The portfolio review branch is not a production release.
+The documentation generator maintains the consolidated context and capability inventory from the checkout. `main` is a pre-release, not a production release.
 
 ## Documentation atlas
 
@@ -568,6 +570,7 @@ The documentation generator maintains the consolidated context and capability in
 | Explore knowledge and acquisition | [Library](docs/LIBRARY-OF-ALEXANDRIA.md) |
 | Review security | [Security](SECURITY.md), [security scan catalog](docs/SECURITY-SCAN-CATALOG.md) |
 | Read historical engineering records | [System audit](docs/SYSTEM-AUDIT.md), [reconciliation](docs/RECONCILIATION.md), [pilot passover](docs/PILOT-PASSOVER.md) |
+| Connect the NetRunner mobile client | [NetRunner overview](docs/NETRUNNER.md), [gateway](docs/NETRUNNER-GATEWAY.md), [Stella integration](docs/NETRUNNER-STELLA.md) |
 | Review unresolved capabilities | [Roadmap](docs/portfolio/ROADMAP.md) |
 | Verify presentation claims | [Verification](docs/portfolio/VERIFICATION.md) |
 
@@ -676,7 +679,7 @@ flowchart TD
   R -->|Reopen or reconnect| C
 ```
 
-The portable fixture worker on this branch demonstrates durable checkpoints, independent execution and reconnection. It does not yet prove cross-provider reasoning handoff or arbitrary live-runtime graph persistence. See [continuity architecture and acceptance gates](../../docs/portfolio/CONTINUITY.md).
+The portable fixture worker in this repository demonstrates durable checkpoints, independent execution and reconnection. It does not yet prove cross-provider reasoning handoff or arbitrary live-runtime graph persistence. See [continuity architecture and acceptance gates](../../docs/portfolio/CONTINUITY.md).
 
 ## What is ARC?
 
@@ -853,10 +856,10 @@ Use owner-only session credential files with the supported --session-file option
 
 ## Five-minute demonstration
 
-The isolated governance demonstration requires Python 3.10+ and a checkout of the repository containing the presentation-readiness changes. It uses only Python's standard library; no external AI model, account, root privileges, service startup or credentials are required.
+The isolated governance demonstration requires Python 3.10+ and a checkout of this repository. It uses only Python's standard library; no external AI model, account, root privileges, service startup or credentials are required.
 
 ```bash
-git clone --branch portfolio/presentation-readiness https://github.com/CoinClubQuincy/Augmented-Runtime-Command-Control-Server.git
+git clone https://github.com/CoinClubQuincy/Augmented-Runtime-Command-Control-Server.git
 cd Augmented-Runtime-Command-Control-Server
 python3 --version
 python3 -m arc_cli.portfolio_demo --scenario all
