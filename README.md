@@ -13,6 +13,10 @@ ARC is designed to be the persistent operational environment behind the conversa
 
 Desktop packaging, general graph execution through the real dispatcher, production MCP, model switching, and remote access are not certified in this snapshot.
 
+## Desktop and AI connections (fixture preview)
+
+A reference desktop client now provides a chat-style interface, objective list, graph/evidence inspector, exact-plan approvals and a separately running local fixture gateway. Run `python -m arc_cli.portfolio_desktop` with Python and Tk installed. See the [desktop and MCP quickstart](docs/PORTFOLIO-DESKTOP.md) for setup, safety boundaries and remaining verification gates.
+
 ## The governed command spine
 `arc` is the governed command spine for the box. `jr` is Junior's focused view over the
 same registry, dispatcher, policy engine, transactional ledger, and provider graph. The
