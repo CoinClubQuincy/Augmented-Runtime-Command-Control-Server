@@ -10,6 +10,6 @@
 | Continuous objectives | Fixture worker | Persistent recurrence, event triggers, leases, budgets, pause/resume, retries, notifications and scheduling |
 | Macro graph | Documented objective-to-capability ontology and deterministic fixture loop | Dynamic planning, cross-domain capability composition and bounded feedback through native authority |
 | Security | Existing policy and integrity source; fixture negative tests | Public exposure review, full secret-history scan, dependency audit, independent adversarial testing |
-| Public release | Apache-2.0 license, docs and source on `main`; CI on `main` | Clean machine tests, full secret-history scan, reviewed release notes and a verified tagged release |
+| Public release | CPAL-1.0 license with required attribution, docs and source on `main`; CI on `main` | Clean machine tests, full secret-history scan, reviewed release notes and a verified tagged release |
 
 Do not mark a feature complete because a registry entry, design diagram, fixture test or provider return exists. Record the exact commit, test environment, observed outcome and limitations.

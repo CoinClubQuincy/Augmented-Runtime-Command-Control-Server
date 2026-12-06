@@ -1,7 +1,22 @@
 ARC — Augmented Runtime Command & Control
-Copyright 2026 Quincy Jones and ARC contributors
+ARC — Originally developed by R. Quincy Jones.
+Copyright (c) 2026 R. Quincy Jones
+https://github.com/CoinClubQuincy/Augmented-Runtime-Command-Control-Server
 
-This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+ARC is licensed under the Common Public Attribution License Version 1.0
+(CPAL-1.0); see LICENSE. Exhibit B of LICENSE requires the attribution above
+to be displayed prominently whenever ARC, a modified version of it, or a
+Larger Work that incorporates it is launched with a graphical interface, and
+to be no less prominent than comparable credits for anyone else. Section 15
+treats making ARC or a modified version available over a network as
+distribution, so the source of those modifications must be made available.
+
+Do not remove or alter copyright notices, this NOTICE file or the
+attribution in arc_cli/attribution.py.
+
+Versions up to and including commit 8c4713a were published under the Apache
+License, Version 2.0, and copies of those versions remain under that license.
+Later versions are CPAL-1.0.
 
 Third-party components that are installed separately (for example the
 desktop build tooling listed in requirements-desktop-build.txt, model

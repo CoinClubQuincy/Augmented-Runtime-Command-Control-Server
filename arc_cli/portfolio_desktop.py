@@ -16,6 +16,7 @@ from tkinter import ttk, filedialog, messagebox, simpledialog
 from .portfolio_api import new_token, read_token
 from .portfolio_client import Client, chat
 from .portfolio_graph import CATALOG
+from . import attribution
 
 
 def default_state_directory():
@@ -74,6 +75,10 @@ class Desktop:
         self.status=tk.StringVar(value='Disconnected · fixture preview')
         ttk.Label(top,textvariable=self.status).pack(side='left',padx=20)
         for title,action in [('Start local demo',self.local),('Connect',self.remote),('Stop fixture runtime',self.stop)]: ttk.Button(top,text=title,command=action).pack(side='right',padx=3)
+        # CPAL-1.0 section 14 / Exhibit B: attribution is shown from launch and stays visible.
+        credit=ttk.Frame(root,padding=(12,0,12,8)); credit.pack(side='bottom',fill='x')
+        ttk.Label(credit,text=attribution.PHRASE,font=('TkDefaultFont',11,'bold')).pack(side='left')
+        ttk.Label(credit,text=f'{attribution.COPYRIGHT} · {attribution.URL} · {attribution.LICENSE_ID}').pack(side='left',padx=10)
         body=ttk.Panedwindow(root,orient='horizontal'); body.pack(fill='both',expand=True,padx=12,pady=(0,12))
         left=ttk.Frame(body,padding=8); center=ttk.Frame(body,padding=8); right=ttk.Frame(body,padding=8)
         body.add(left,weight=1); body.add(center,weight=3); body.add(right,weight=2)

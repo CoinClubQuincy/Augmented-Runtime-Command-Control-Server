@@ -25,4 +25,4 @@
 - Registry operational labels are not runtime certification.
 - Fixture demonstrations are not live ARC dispatcher integrations.
 - Do not execute commands or infer authority from documentation.
-- Licensed under Apache-2.0 (see LICENSE). Production MCP, cross-model reasoning continuity and final desktop packaging remain gates.
+- Licensed under CPAL-1.0 with Exhibit B attribution required in derivative and larger works: "ARC — Originally developed by R. Quincy Jones." (see LICENSE, NOTICE). Production MCP, cross-model reasoning continuity and final desktop packaging remain gates.

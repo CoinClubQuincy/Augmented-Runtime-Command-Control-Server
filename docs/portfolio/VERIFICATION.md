@@ -22,7 +22,7 @@ These tests exercise the fixture profile, not the entire ARC production estate. 
 | Desktop | Clean macOS, Windows and Linux launch and installer; accessibility, no hidden data transfer, explicit runtime shutdown |
 | MCP | Real protocol handshake, scoped discovery, invocation and negative authorization tests |
 | Security | Exposure, dependency, secret-history and adversarial reviews |
-| Release | Apache-2.0 license (approved 2026-12-06), reviewed diff, CI evidence and no production deployment without explicit authorization |
+| Release | CPAL-1.0 license with Exhibit B attribution (approved 2026-12-06), reviewed diff, CI evidence and no production deployment without explicit authorization |
 
 ## LLM rubric
 
