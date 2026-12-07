@@ -50,6 +50,7 @@ MAX_VALUE = 64 * 1024
 VAULT_FILE = "vault.json"
 AUDIT_FILE = "audit.jsonl"
 GENESIS = "0" * 64
+CHECKPOINT = "arc-keys-checkpoint/v1"
 
 
 class KeyServiceError(RuntimeError):
@@ -488,7 +489,25 @@ class KeyService:
         path = self.root / AUDIT_FILE
         return [json.loads(line) for line in _read_private(path, None).splitlines()] if path.exists() else []
 
-    def verify_audit(self) -> tuple[bool, int]:
+    def checkpoint(self) -> str:
+        """A short statement of the audit chain's current head. Keep copies somewhere this account
+        cannot write (another machine, a signed commit, a printout): a later ``verify_audit``
+        against one shows the history up to that point was not rewritten."""
+        path = self.root / AUDIT_FILE
+        lines = _read_private(path, None).splitlines() if path.exists() else []
+        head = hashlib.sha256(lines[-1]).hexdigest() if lines else GENESIS
+        return f"{CHECKPOINT}:{self.config['vault_id']}:{len(lines)}:{head}"
+
+    def verify_audit(self, anchor: str | None = None) -> tuple[bool, int]:
+        """(intact, count). With ``anchor`` (a checkpoint), the chain must also still contain the
+        anchored entry unchanged; a rewritten or truncated history fails at that entry."""
+        want = None
+        if anchor is not None:
+            parts = anchor.strip().split(":")
+            if (len(parts) != 4 or parts[0] != CHECKPOINT or parts[1] != self.config["vault_id"]
+                    or not parts[2].isdecimal() or not re.fullmatch(r"[0-9a-f]{64}", parts[3])):
+                raise KeyServiceError("not a checkpoint for this vault")
+            want = (int(parts[2]), parts[3])
         prev = GENESIS
         path = self.root / AUDIT_FILE
         lines = _read_private(path, None).splitlines() if path.exists() else []
@@ -496,6 +515,12 @@ class KeyService:
             if json.loads(line).get("prev") != prev:
                 return False, number
             prev = hashlib.sha256(line).hexdigest()
+            if want and number == want[0] and prev != want[1]:
+                return False, number
+        if want and want[0] > len(lines):
+            return False, len(lines)
+        if want and want[0] == 0 and want[1] != GENESIS:
+            return False, 0
         return True, len(lines)
 
     # Records -----------------------------------------------------------------------------
@@ -646,6 +671,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--aws-key-id"); p.add_argument("--aws-region")
     sub.add_parser("status"); sub.add_parser("list")
     p = sub.add_parser("audit"); p.add_argument("--verify", action="store_true")
+    p.add_argument("--anchor", help="a checkpoint kept elsewhere; --verify then also proves history up to it is unchanged")
+    p.add_argument("--checkpoint", action="store_true", help="print the current checkpoint to keep off this machine")
     for verb in ("put", "rotate"):
         p = sub.add_parser(verb); p.add_argument("name")
         p.add_argument("--generate", type=int, metavar="BYTES", help="generate this many random bytes, stored as printable base64url text")
@@ -669,8 +696,11 @@ def main(argv: list[str] | None = None) -> int:
         elif args.cmd == "list":
             print(json.dumps(service.list(), indent=2))
         elif args.cmd == "audit":
+            if args.checkpoint:
+                print(service.checkpoint())
+                return 0
             if args.verify:
-                intact, count = service.verify_audit()
+                intact, count = service.verify_audit(args.anchor)
                 print(f"audit chain {'intact' if intact else 'BROKEN at entry ' + str(count)} ({count} entries)")
                 return 0 if intact else 1
             for entry in service.audit_entries():

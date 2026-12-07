@@ -79,4 +79,4 @@ The service protects secrets at rest and against exposure through the repository
 
 It does not protect against code already running as the ARC account, which can ask the protector just as ARC does. Keep that account's code paths few and reviewed.
 
-The audit chain makes edits to the log detectable. It is not tamper-proof against an attacker who can rewrite the whole file, so export it with other ARC receipts if you need independent retention.
+The audit chain makes edits to the log detectable. On its own it cannot catch an attacker who rewrites the whole file and re-links every line, so anchor it: `arc-keys audit --checkpoint` prints the head of the chain (`arc-keys-checkpoint/v1:<vault>:<entries>:<hash>`). Keep checkpoints where the ARC account cannot write: another machine, a signed commit, a printout. `arc-keys audit --verify --anchor <checkpoint>` then fails if any entry up to that point was changed or removed. The credential broker's own decision log is HMAC-chained under a key only the broker holds.

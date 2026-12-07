@@ -1,4 +1,5 @@
 import io
+import hashlib
 import json
 import os
 import secrets
@@ -367,3 +368,47 @@ class VaultDirectoryTests(unittest.TestCase):
         (root / "secrets").symlink_to(elsewhere)
         with self.assertRaises(keyservice.KeyServiceError):
             keyservice.KeyService(root, MemoryProtector())
+
+
+class AuditCheckpointTests(unittest.TestCase):
+    """A checkpoint kept elsewhere detects a rewritten or truncated audit history."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name) / "vault"
+        self.svc = keyservice.KeyService.init(self.root, "passphrase", _protector=MemoryProtector())
+        self.svc.put("alpha", b"one", "test")
+
+    def test_intact_history_verifies_against_an_old_checkpoint(self):
+        anchor = self.svc.checkpoint()
+        self.svc.put("beta", b"two", "test")
+        self.assertTrue(self.svc.verify_audit(anchor)[0])
+
+    def test_rewritten_history_fails_even_when_rechained(self):
+        anchor = self.svc.checkpoint()
+        path = self.root / keyservice.AUDIT_FILE
+        entries = [json.loads(l) for l in path.read_bytes().splitlines()]
+        entries[-1]["actor"] = "someone-else"
+        prev, out = keyservice.GENESIS, []
+        for e in entries:  # an attacker with write access re-links the whole chain
+            e["prev"] = prev
+            line = json.dumps(e, sort_keys=True, separators=(",", ":")).encode()
+            out.append(line)
+            prev = hashlib.sha256(line).hexdigest()
+        path.write_bytes(b"\n".join(out) + b"\n")
+        self.assertTrue(self.svc.verify_audit()[0], "an unanchored chain cannot see this")
+        self.assertFalse(self.svc.verify_audit(anchor)[0])
+
+    def test_truncated_history_fails(self):
+        self.svc.put("beta", b"two", "test")
+        anchor = self.svc.checkpoint()
+        path = self.root / keyservice.AUDIT_FILE
+        lines = path.read_bytes().splitlines()
+        path.write_bytes(b"\n".join(lines[:-1]) + b"\n")
+        self.assertFalse(self.svc.verify_audit(anchor)[0])
+
+    def test_checkpoint_from_another_vault_is_refused(self):
+        other = keyservice.KeyService.init(self.root.parent / "other", "passphrase", _protector=MemoryProtector())
+        with self.assertRaises(keyservice.KeyServiceError):
+            self.svc.verify_audit(other.checkpoint())
