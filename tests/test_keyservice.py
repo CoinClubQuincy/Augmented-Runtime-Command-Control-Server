@@ -236,6 +236,19 @@ class PassphraseProtectorTests(unittest.TestCase):
             with_passphrase(b"wrong passphrase!!", lambda: KeyService(root).get("t"))
 
 
+@unittest.skipUnless(os.environ.get("ARC_KEYS_LIVE_SYSTEMD") == "1" and keyservice.SystemdCreds.available()[0],
+                     "live systemd-creds check (CI runs it as root on Linux)")
+class SystemdCredsLiveTests(unittest.TestCase):
+    def test_round_trip_bound_to_name(self):
+        protector = keyservice.SystemdCreds("v", {})
+        blob = protector.seal("arc.t.v1", b"value-123")
+        self.assertNotIn(b"value-123", blob)
+        self.assertEqual(b"value-123", protector.unseal("arc.t.v1", blob))
+        with self.assertRaises(KeyServiceError):
+            protector.unseal("arc.t.v2", blob)
+        print("systemd-creds protection:", keyservice.SystemdCreds.available()[1])
+
+
 @unittest.skipUnless(os.name == "nt", "Windows DPAPI")
 class DPAPIProtectorTests(unittest.TestCase):
     def test_round_trip_bound_to_reference(self):
