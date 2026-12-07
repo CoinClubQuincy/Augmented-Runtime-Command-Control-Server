@@ -86,6 +86,9 @@ jobs:
         run: xvfb-run -a python scripts/build_desktop.py --smoke
       - if: runner.os != 'Linux'
         run: python scripts/build_desktop.py --smoke
+      - name: Scan build output before upload (fails closed)
+        shell: bash
+        run: python tools/secret_scan.py --artifacts dist/ARC-Desktop-*.zip dist/ARC-Desktop-*.tar.gz
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ARC-Desktop-${{ runner.os }}
