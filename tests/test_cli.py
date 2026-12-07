@@ -11,6 +11,7 @@ from unittest.mock import patch
 from arc_cli.cli import main
 from arc_cli.registry import Registry
 from arc_cli.runtime import identity
+import arc_cli.runtime as runtime_mod
 from arc_cli.state import LockConflict, StateStore
 from arc_cli import aws_graph
 
@@ -92,7 +93,8 @@ class CliTests(unittest.TestCase):
                "ARC_ACTOR": os.environ.get("ARC_ACTOR", "human:q"),
                "ARC_ROLE": os.environ.get("ARC_ROLE", "command"),
                "ARC_TRUST_ENV_IDENTITY": "1"}
-        with patch.dict(os.environ, env):
+        with patch.dict(os.environ, env), \
+                patch("arc_cli.runtime._command_account", return_value=runtime_mod._os_account()):
             with redirect_stdout(out), redirect_stderr(err):
                 rc = main(surface, [*argv, *(["--verbose"] if verbose else [])])
         return rc, out.getvalue(), err.getvalue()
@@ -188,10 +190,45 @@ class CliTests(unittest.TestCase):
         self.assertEqual("unauthorized", json.loads(out)["state"])
 
     def test_role_assertion_is_ignored_without_trusted_identity_channel(self):
-        with patch.dict(os.environ, {"USER": "q", "ARC_ACTOR": "pilot:forged", "ARC_ROLE": "pilot"}, clear=True):
+        me = runtime_mod._os_account()
+        with patch.dict(os.environ, {"ARC_ACTOR": "pilot:forged", "ARC_ROLE": "pilot"}, clear=True), \
+                patch("arc_cli.runtime._command_account", return_value=me):
             actor = identity()
-        self.assertEqual("human:q", actor["id"])
+        self.assertEqual(f"human:{me}", actor["id"])
         self.assertEqual("command", actor["role"])
+
+    def test_user_variable_cannot_claim_the_command_role(self):
+        me = runtime_mod._os_account()
+        with patch.dict(os.environ, {"USER": "sovereign", "LOGNAME": "sovereign"}, clear=True), \
+                patch("arc_cli.runtime._command_account", return_value="sovereign"):
+            actor = identity()
+        self.assertEqual(f"human:{me}", actor["id"])
+        self.assertEqual("human", actor["role"])
+
+    def test_trusted_identity_channel_is_ignored_for_other_accounts(self):
+        env = {"ARC_TRUST_ENV_IDENTITY": "1", "ARC_ACTOR": "human:forged", "ARC_ROLE": "command"}
+        with patch.dict(os.environ, env, clear=True), \
+                patch("arc_cli.runtime._command_account", return_value="someone-else"):
+            actor = identity()
+        self.assertEqual("human", actor["role"])
+
+    def test_no_command_account_without_root_owned_file(self):
+        with patch("arc_cli.runtime.COMMAND_ACCOUNT_FILE", Path(self.temp.name) / "command-account"):
+            (Path(self.temp.name) / "command-account").write_text(runtime_mod._os_account())
+            self.assertIsNone(runtime_mod._command_account())  # owned by the test user, not root
+
+    def test_file_search_never_reads_secret_names_below_the_base(self):
+        root = Path(self.temp.name) / "root"; (root / "secrets").mkdir(parents=True)
+        (root / "secrets" / "token.txt").write_text("needle in secrets")
+        (root / "nightly.session").write_text("needle in session")
+        (root / "plain.txt").write_text("needle in plain")
+        (root / "link.txt").symlink_to(root / "secrets" / "token.txt")
+        reg = type("R", (), {"roots": [{"id": "r", "path": str(root), "deny": []}]})()
+        found = runtime_mod.file_operation("file.search", reg, ["r", "needle"])
+        paths = {m["path"] for m in found["matches"]}
+        self.assertEqual({"plain.txt"}, paths)
+        with self.assertRaises(PermissionError):
+            runtime_mod.file_operation("file.show", reg, ["r", "nightly.session"])
 
     def test_worker_requires_matching_live_seat(self):
         base = {"ARC_ACTOR": "worker:7", "ARC_ROLE": "worker", "ARC_SEAT": ""}
