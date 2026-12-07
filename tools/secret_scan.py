@@ -206,8 +206,8 @@ def artifacts(paths: list[str]) -> list[tuple[str, bytes]]:
     for p in paths:
         path = Path(p)
         for f in sorted(path.rglob("*")) if path.is_dir() else [path]:
-            if f.is_file():
-                files += unpack(f.name, f.read_bytes())
+            if f.is_file() and not f.is_symlink():
+                files += unpack(f.as_posix(), f.read_bytes())
     if not files:
         raise SystemExit("secret scan: no artifact files found (fail closed)")
     return files
