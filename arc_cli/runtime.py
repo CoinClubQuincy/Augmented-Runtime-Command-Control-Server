@@ -41,9 +41,39 @@ def _active_seats(actor_id: str) -> list[str]:
     return held
 
 
+COMMAND_ACCOUNT_FILE = Path("/etc/arc/command-account")
+
+
+def _os_account() -> str:
+    """The account this process really runs as: from the uid, never from $USER."""
+    try:
+        import pwd
+        return pwd.getpwuid(os.getuid()).pw_name
+    except (ImportError, KeyError, AttributeError):
+        import getpass
+        return getpass.getuser()
+
+
+def _command_account() -> str | None:
+    """The one account that holds the sovereign command role without a session. It is named in a
+    root-owned file that no other account can write; without that file no account holds it."""
+    try:
+        st = COMMAND_ACCOUNT_FILE.lstat()
+    except OSError:
+        return None
+    import stat as _stat
+    if not _stat.S_ISREG(st.st_mode) or st.st_uid != 0 or st.st_mode & 0o022:
+        return None
+    name = COMMAND_ACCOUNT_FILE.read_text().strip()
+    return name or None
+
+
 def identity(session_token: str | None = None, store: StateStore | None = None) -> dict[str, Any]:
-    user = os.environ.get("USER", "unknown")
-    trust_env = os.environ.get("ARC_TRUST_ENV_IDENTITY") == "1"
+    user = _os_account()
+    sovereign = user == _command_account()
+    # Only the sovereign account may assert another identity through the environment (tests,
+    # delegated tooling). For any other account these variables are ignored.
+    trust_env = sovereign and os.environ.get("ARC_TRUST_ENV_IDENTITY") == "1"
     token = session_token or os.environ.get("ARC_SESSION_TOKEN")
     resolved = None
     owns_store = False
@@ -60,8 +90,8 @@ def identity(session_token: str | None = None, store: StateStore | None = None) 
         os.environ.get("ARC_ACTOR", f"human:{user}") if trust_env else f"human:{user}"
     )
     role = resolved["role"] if resolved else (
-        os.environ.get("ARC_ROLE", "command" if user == "q" else "human") if trust_env else
-        ("command" if user == "q" else "human")
+        os.environ.get("ARC_ROLE", "command" if sovereign else "human") if trust_env else
+        ("command" if sovereign else "human")
     )
     seats = _active_seats(actor_id)
     if trust_env and os.environ.get("ARC_SEAT"):
@@ -109,11 +139,20 @@ def _bounded_path(reg: Registry, root_id: str, relative: str = ".") -> tuple[Pat
         candidate.relative_to(root)
     except ValueError as exc:
         raise PermissionError("path escapes registered root") from exc
-    rel_parts = candidate.relative_to(root).parts
-    denied = root_spec.get("deny", [])
-    if any(fnmatch.fnmatch(part.lower(), pattern.lower()) for part in rel_parts for pattern in denied):
+    if _denied(candidate.relative_to(root).parts, root_spec):
         raise PermissionError("path matches a protected-name boundary")
     return candidate, root_spec
+
+
+# Never readable through any root, whatever its own deny list says: credential and key material.
+SECRET_NAMES = ("secrets", "keys", "sessions", ".ssh", ".gnupg", ".aws", ".env", ".env.*", "*.key", "*.pem",
+                "*.p12", "*.pfx", "*.token", "*.session", "*.signing-key", "*.credentials", "credentials",
+                "id_rsa*", "id_ecdsa*", "id_ed25519*", "*.kdbx", "audit.jsonl")
+
+
+def _denied(rel_parts: tuple[str, ...], root_spec: dict[str, Any]) -> bool:
+    patterns = [p.lower() for p in (*SECRET_NAMES, *root_spec.get("deny", []))]
+    return any(fnmatch.fnmatch(part.lower(), pattern) for part in rel_parts for pattern in patterns)
 
 
 def _text_file(path: Path, limit: int = 262_144) -> str:
@@ -162,9 +201,12 @@ def file_operation(name: str, reg: Registry, args: list[str]) -> dict[str, Any]:
         matches = []; scanned = 0
         for item in base.rglob("*"):
             if len(matches) >= 200 or scanned >= 4000: break
-            if not item.is_file() or item.stat().st_size > 262_144: continue
+            # Each file is checked against the deny list itself, not only the base directory, and
+            # symlinks are never followed out of (or around) the boundary.
+            if item.is_symlink() or not item.is_file() or item.stat().st_size > 262_144: continue
             try:
-                item.relative_to(Path(expand(root_spec["path"])).resolve())
+                if _denied(item.relative_to(Path(expand(root_spec["path"])).resolve()).parts, root_spec):
+                    continue
                 text = _text_file(item)
             except (OSError, ValueError, PermissionError):
                 continue
