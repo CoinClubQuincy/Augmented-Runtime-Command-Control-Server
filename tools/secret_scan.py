@@ -11,11 +11,14 @@ paths, private network addresses or tailnet host names.
 
 Findings print with the value masked, so the report itself exposes nothing. A line that must keep
 a deliberate example (for instance a redaction test) carries the marker "secret-scan: allow" with
-a reason; the marker never applies to private keys or secret-bearing file types.
+a reason. Whole files that must keep such examples (vendored third-party docs, validation tests
+of private-address handling) are listed in .secret-scan-allow, one "<path-glob> <rule> <reason>"
+per line. Neither mechanism ever exempts private keys or secret-bearing file types.
 """
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import math
 import re
 import subprocess
@@ -25,6 +28,8 @@ from pathlib import Path
 
 MAX_BYTES = 4 * 1024 * 1024
 ALLOW = "secret-scan: allow"
+ALLOW_FILE = ".secret-scan-allow"
+NEVER_ALLOWED = {"private-key", "secret-bearing-file"}
 # Values published by vendors as non-working documentation examples.
 DOC_EXAMPLES = {"AKIAIOSFODNN7EXAMPLE", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"}
 
@@ -65,7 +70,7 @@ BINARY_STRINGS = re.compile(rb"[\x20-\x7e]{6,}")
 PRIVATE_KEY = re.compile(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY(?: BLOCK)?-----")
 SECRET_FILE = re.compile(r"(?i)(^|/)(\.env(\.[^/]*)?|[^/]*\.(pem|key|p12|pfx|jks|keystore|mobileprovision|provisionprofile|ppk|kdbx|tfvars|signing-key|token)|id_(rsa|dsa|ecdsa|ed25519)|credentials(\.json)?|[^/]*service[-_]?account[^/]*\.json|GoogleService-Info\.plist|google-services\.json|\.npmrc|\.netrc|\.pypirc|terraform\.tfstate(\.backup)?|keystore\.properties|local\.properties|[^/]*\.pyc|[^/]*\.sqlite3?(-wal|-shm)?|[^/]*\.db)$")
 # Example networks used in tests and docs of endpoint validation stay allowed by the marker.
-PLACEHOLDER = re.compile(r"(?i)(x{4,}|\*{3,}|\.\.\.|<[^>]+>|\$\{|\{\{|example|placeholder|your[_-]|changeme|dummy|redacted|sample|fake|not-a-|replace|process\.env|os\.environ|getenv|keychain)")
+PLACEHOLDER = re.compile(r"(?i)(x{4,}|\*{3,}|\.\.\.|<[^>]+>|\$\{|\{\{|example|placeholder|your[_-]|changeme|dummy|redacted|sample|fake|not-a-|replace|pending|process\.env|os\.environ|getenv|keychain)")
 
 
 def entropy(s: str) -> float:
@@ -131,6 +136,28 @@ def history() -> list[tuple[str, bytes]]:
     return out
 
 
+def load_allowlist(path: Path) -> list[tuple[str, str]]:
+    entries = []
+    if path.is_file():
+        for n, raw in enumerate(path.read_text().splitlines(), 1):
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            parts = line.split(None, 2)
+            if len(parts) < 3:
+                raise SystemExit(f"{path}:{n}: needs '<path-glob> <rule> <reason>'")
+            if parts[1] in NEVER_ALLOWED or parts[1] == "*":
+                raise SystemExit(f"{path}:{n}: rule {parts[1]!r} cannot be allowlisted")
+            entries.append((parts[0], parts[1]))
+    return entries
+
+
+def allowed(finding: tuple[str, str, int, str], allowlist: list[tuple[str, str]]) -> bool:
+    path = finding[0].split("@", 1)[0]
+    return finding[1] not in NEVER_ALLOWED and any(
+        rule == finding[1] and fnmatch.fnmatchcase(path, glob) for glob, rule in allowlist)
+
+
 def run(files: list[tuple[str, bytes]]) -> list[tuple[str, str, int, str]]:
     findings = []
     for name, data in files:
@@ -167,6 +194,9 @@ def self_test() -> int:
                  "path = '/home/runner/work'", f"k = '{k}'  # {ALLOW}: test fixture"]:
         if scan_text("t", text):
             print(f"self-test: false positive on {text!r}"); ok = False
+    if not allowed(("vendor/a.md", "private-address", 1, ""), [("vendor/*", "private-address")]) \
+            or allowed(("vendor/a.pem", "secret-bearing-file", 0, ""), [("vendor/*", "secret-bearing-file")]):
+        print("self-test: allowlist"); ok = False
     print("self-test", "passed" if ok else "FAILED")
     return 0 if ok else 1
 
@@ -178,7 +208,8 @@ def main() -> int:
     a = ap.parse_args()
     if a.self_test:
         return self_test()
-    findings = run(history() if a.history else tracked())
+    allowlist = load_allowlist(Path(ALLOW_FILE))
+    findings = [f for f in run(history() if a.history else tracked()) if not allowed(f, allowlist)]
     for path, rule, line, value in findings:
         print(f"{path}:{line}: {rule}: {value}")
     print(f"secret scan: {len(findings)} finding(s)")
