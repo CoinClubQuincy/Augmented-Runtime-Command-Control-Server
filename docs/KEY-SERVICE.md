@@ -36,7 +36,7 @@ arc-keys init
 ```
 
 ```bash
-arc-keys put gateway-token --generate 32 --purpose "NetRunner gateway bearer token"
+arc-keys put gateway-token --generate 32 --purpose "NetRunner gateway bearer token"   # 32 random bytes, stored base64url-encoded
 ```
 
 ```bash
