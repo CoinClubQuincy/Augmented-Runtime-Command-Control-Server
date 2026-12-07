@@ -130,7 +130,13 @@ class LibrarySigningKeyError(RuntimeError):
 
 
 class LibraryStore:
-    def __init__(self, path: str | None = None):
+    def __init__(self, path: str | None = None, keys: Any = None):
+        """`keys`: a KeyService holding the signing key. The default store uses the host's ARC Key
+        Service when one is initialized; stores opened on an explicit path use their own key file."""
+        if keys is None and path is None:
+            from .keyservice import KeyService
+            keys = KeyService() if KeyService.configured() else None
+        self._keys = keys
         configured = path or os.environ.get("ARC_LIBRARY_STATE")
         self.path = Path(configured or "/srv/home-cloud/arc/library/library.sqlite3")
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -143,7 +149,11 @@ class LibraryStore:
         self.db.execute("PRAGMA foreign_keys=ON")
         self.db.execute("PRAGMA journal_mode=WAL")
         self._migrate()
-        self._key = self._signing_key()
+        try:
+            self._key = self._signing_key()
+        except BaseException:
+            self.db.close()
+            raise
 
     def close(self) -> None:
         self.db.close()
@@ -251,10 +261,15 @@ class LibraryStore:
         self.db.commit()
 
     def _signing_key(self) -> bytes:
-        supplied = os.environ.get("ARC_LIBRARY_SIGNING_KEY")
-        if supplied:
-            return supplied.encode()
+        if os.environ.get("ARC_LIBRARY_SIGNING_KEY"):
+            raise LibrarySigningKeyError(
+                "ARC_LIBRARY_SIGNING_KEY is not read: secrets do not belong in environment variables. "
+                "Store the key with `arc-keys put library-signing-key` and unset the variable; "
+                "refusing unsigned or fallback-signed writes"
+            )
         path = self.path.with_suffix(".signing-key")
+        if self._keys is not None:
+            return self._signing_key_from_service(path)
         if path.exists():
             try:
                 return path.read_bytes()
@@ -265,13 +280,29 @@ class LibraryStore:
                 ) from exc
         try:
             key = secrets.token_bytes(32)
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
             with os.fdopen(fd, "wb") as handle:
                 handle.write(key)
             return key
         except OSError as exc:
             raise LibrarySigningKeyError(
                 f"Library signing key cannot be created: {path}; "
+                "refusing unsigned or fallback-signed writes"
+            ) from exc
+
+    def _signing_key_from_service(self, legacy: Path) -> bytes:
+        from .keyservice import KeyServiceError
+        name = "library-signing-key"
+        try:
+            if not any(item["name"] == name and not item.get("revoked") for item in self._keys.list()) and legacy.exists():
+                # Existing signatures were made with the file key: carry it into the service once.
+                # The file is left for the operator to remove after checking the import.
+                self._keys.put(name, legacy.read_bytes(), purpose=f"ARC Library signatures (imported from {legacy.name})",
+                               actor="process:library")
+            return self._keys.get_or_create(name, "ARC Library mutation signatures", actor="process:library")
+        except (KeyServiceError, OSError) as exc:
+            raise LibrarySigningKeyError(
+                f"Library signing key unavailable from the key service ({exc}); "
                 "refusing unsigned or fallback-signed writes"
             ) from exc
 
