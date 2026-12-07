@@ -8,7 +8,7 @@ from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
-from .procenv import registry_env_errors
+from .procenv import registry_env_errors, registry_secret_errors
 
 EFFECTS = {"observe", "record", "mutate", "consequential", "destructive"}
 REQUIRED = {"id", "path", "summary", "domain", "provider", "effect", "s_level", "maturity", "surfaces"}
@@ -102,6 +102,7 @@ class Registry:
             if c.provider == "process" and not c.raw.get("argv"):
                 out.append(f"{c.id}: process provider lacks argv")
             out.extend(registry_env_errors(c.id, c.raw.get("env")))
+            out.extend(registry_secret_errors(c.id, c.raw.get("secrets"), c.raw.get("workload")))
             policy = c.raw.get("arg_policy", {})
             for pattern in policy.get("patterns", []):
                 if pattern:

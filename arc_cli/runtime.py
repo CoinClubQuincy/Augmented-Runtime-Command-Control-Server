@@ -344,11 +344,22 @@ def _run_result(argv: list[str], timeout: int = 8, success_codes: tuple[int, ...
 PROBE_ENV = (*DOCKER_ENV, "DBUS_SESSION_BUS_ADDRESS")
 
 
-def provider_env(declared: tuple[str, ...] | list[str] = ()) -> dict[str, str]:
+def provider_env(declared: tuple[str, ...] | list[str] = (),
+                 inject: dict[str, str] | None = None) -> dict[str, str]:
     """Environment for a registered provider or probe: base names, ARC's own
     configuration pointers and the names the registry entry declares. Never the
     caller's credentials or identity switches (see procenv)."""
-    return child_env((*PROBE_ENV, *declared), arc_config=True)
+    return child_env((*PROBE_ENV, *declared), arc_config=True, inject=inject)
+
+
+def command_env(cmd: Command) -> dict[str, str]:
+    """A registered command's environment, with the credentials it declares in
+    ``secrets`` fetched now from the credential broker (or the account's key
+    service where the host runs no broker) and passed only to this child."""
+    from .broker import brokered_environment
+    secrets_map = cmd.raw.get("secrets") or {}
+    inject = brokered_environment(cmd.raw.get("workload", "arc"), secrets_map) if secrets_map else None
+    return provider_env(cmd.raw.get("env", ()), inject)
 
 
 def dependency_report(reg: Registry, versions: bool = True) -> list[dict[str, Any]]:
@@ -1209,7 +1220,7 @@ def dispatch(cmd: Command, args: list[str], reg: Registry, dry_run: bool, assume
                 if nested_rc: result["error"] = nested.get("error")
         elif cmd.provider == "builtin" and cmd.operation in {"repo.task.check", "repo.task.run"}:
             p = subprocess.run(argv, text=True, capture_output=True,
-                               timeout=int(cmd.raw.get("timeout", 3600)), env=provider_env(cmd.raw.get("env", ())))
+                               timeout=int(cmd.raw.get("timeout", 3600)), env=command_env(cmd))
             result["data"] = {"argv": argv, "stdout": p.stdout[-100_000:], "stderr": p.stderr[-100_000:]}
             if p.returncode not in cmd.raw.get("success_codes", [0]):
                 raise RuntimeError(f"registered repository task exited {p.returncode}")
@@ -1225,7 +1236,7 @@ def dispatch(cmd: Command, args: list[str], reg: Registry, dry_run: bool, assume
             capture = json_mode or cmd.raw.get("capture", False)
             p = subprocess.run(argv, text=True, capture_output=capture,
                                cwd=expand(cmd.raw["cwd"]) if cmd.raw.get("cwd") else None,
-                               timeout=int(cmd.raw.get("timeout", 600)), env=provider_env(cmd.raw.get("env", ())))
+                               timeout=int(cmd.raw.get("timeout", 600)), env=command_env(cmd))
             if capture:
                 result["data"] = {"stdout": p.stdout, "stderr": p.stderr}
             success_codes = cmd.raw.get("success_codes", [0])

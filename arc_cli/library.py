@@ -134,8 +134,8 @@ class LibraryStore:
         """`keys`: a KeyService holding the signing key. The default store uses the host's ARC Key
         Service when one is initialized; stores opened on an explicit path use their own key file."""
         if keys is None and path is None:
-            from .keyservice import KeyService
-            keys = KeyService() if KeyService.configured() else None
+            from .broker import host_keys
+            keys = host_keys("library")
         self._keys = keys
         configured = path or os.environ.get("ARC_LIBRARY_STATE")
         self.path = Path(configured or "/srv/home-cloud/arc/library/library.sqlite3")

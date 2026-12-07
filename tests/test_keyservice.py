@@ -279,6 +279,39 @@ class PassphraseProtectorTests(unittest.TestCase):
             with_passphrase(b"wrong passphrase!!", lambda: KeyService(root).get("t"))
 
 
+class PassphraseCredentialTests(unittest.TestCase):
+    """A service gets its passphrase from systemd's credentials directory, never from a variable."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.dir = Path(temp.name)
+        self.file = self.dir / "arc-keys-passphrase"
+        self.file.write_bytes(b"sealed-random-passphrase\n")
+        os.chmod(self.file, 0o400)
+
+    def read(self):
+        env = {"CREDENTIALS_DIRECTORY": str(self.dir)}
+        with patch.dict(os.environ, env), patch.dict(os.environ, {}, clear=False) as e:
+            e.pop("ARC_KEYS_PASSPHRASE_FD", None)
+            return keyservice.Passphrase._read_passphrase("unused: ")
+
+    def test_read_from_credentials_directory(self):
+        self.assertEqual(self.read(), b"sealed-random-passphrase")
+
+    @unittest.skipUnless(os.name == "posix", "file modes")
+    def test_refused_when_other_accounts_can_read_it(self):
+        os.chmod(self.file, 0o404)
+        with self.assertRaises(KeyServiceError):
+            self.read()
+
+    def test_short_value_refused(self):
+        os.chmod(self.file, 0o600)
+        self.file.write_bytes(b"short\n")
+        with self.assertRaises(KeyServiceError):
+            self.read()
+
+
 @unittest.skipUnless(os.environ.get("ARC_KEYS_LIVE_SYSTEMD") == "1" and keyservice.SystemdCreds.available()[0],
                      "live systemd-creds check (CI runs it as root on Linux)")
 class SystemdCredsLiveTests(unittest.TestCase):

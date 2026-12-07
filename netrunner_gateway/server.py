@@ -164,8 +164,10 @@ def main():
     parser.add_argument("--jobs-directory", type=Path, help="Optional private directory for durable observation jobs")
     args = parser.parse_args()
     if args.token_key:
+        from arc_cli.broker import host_keys
         from arc_cli.keyservice import KeyService
-        token = KeyService().get(args.token_key, actor="process:netrunner-gateway").decode("utf-8").strip()
+        keys = host_keys("netrunner-gateway") or KeyService()
+        token = keys.get(args.token_key, actor="process:netrunner-gateway").decode("utf-8").strip()
     else:
         token = read_private(args.token_file)
     if len(token) < 32 or any(c.isspace() for c in token):

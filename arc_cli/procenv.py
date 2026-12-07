@@ -97,6 +97,23 @@ def child_env(allow: Iterable[str] = (), *, arc_config: bool = False,
     return out
 
 
+def registry_secret_errors(command_id: str, secrets_map: object, workload: object) -> list[str]:
+    """Validate ``secrets`` ({ENV_NAME: secret-name}) and ``workload`` on a registry entry."""
+    out = []
+    if workload is not None and (not isinstance(workload, str) or not re.match(r"^[a-z][a-z0-9-]{0,47}$", workload)):
+        out.append(f"{command_id}: invalid workload")
+    if secrets_map is None:
+        return out
+    if not isinstance(secrets_map, dict):
+        return out + [f"{command_id}: secrets must map variable names to secret names"]
+    for env_name, secret_name in secrets_map.items():
+        if not NAME.match(env_name) or env_name.endswith(")") or env_name.upper() in CONTROL:
+            out.append(f"{command_id}: invalid secrets variable {env_name!r}")
+        if not isinstance(secret_name, str) or not re.match(r"^[a-z0-9][a-z0-9._-]{0,63}$", secret_name):
+            out.append(f"{command_id}: invalid secret name for {env_name}")
+    return out
+
+
 def registry_env_errors(command_id: str, names: object) -> list[str]:
     """Validate a registry entry's ``env`` list: plain non-secret names only."""
     if names is None:

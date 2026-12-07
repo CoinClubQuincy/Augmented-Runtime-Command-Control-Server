@@ -244,9 +244,17 @@ class Passphrase(Protector):
     @staticmethod
     def _read_passphrase(prompt: str) -> bytes:
         fd = os.environ.get("ARC_KEYS_PASSPHRASE_FD")  # a descriptor number, never the passphrase
+        # A systemd service gets it as an encrypted credential (LoadCredentialEncrypted=), which
+        # systemd decrypts at start into a directory only that service can read.
+        credential = Path(os.environ.get("CREDENTIALS_DIRECTORY", "")) / "arc-keys-passphrase"
         if fd:
             with os.fdopen(int(fd), "rb", closefd=False) as handle:
                 value = handle.readline().rstrip(b"\r\n")
+        elif os.environ.get("CREDENTIALS_DIRECTORY") and credential.is_file():
+            info = os.stat(credential)
+            if os.name == "posix" and info.st_mode & 0o007:
+                raise KeyServiceError("the passphrase credential must not be readable by other accounts")
+            value = credential.read_bytes().splitlines()[0] if credential.stat().st_size else b""
         elif sys.stdin.isatty():
             value = getpass.getpass(prompt).encode()
         else:
