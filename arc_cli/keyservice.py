@@ -43,6 +43,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
+from .procenv import KEYSTORE_ENV, child_env
+
 NAME = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 MAX_VALUE = 64 * 1024
 VAULT_FILE = "vault.json"
@@ -92,7 +94,8 @@ class Protector:
 
 
 def _run(argv: list[str], data: bytes | None = None) -> bytes:
-    proc = subprocess.run(argv, input=data, capture_output=True, timeout=30, check=False)
+    proc = subprocess.run(argv, input=data, capture_output=True, timeout=30, check=False,
+                          env=child_env(KEYSTORE_ENV))
     if proc.returncode != 0:
         # stderr of these tools never echoes the value; keep only the first line.
         detail = proc.stderr.decode("utf-8", "replace").strip().splitlines()[:1]
@@ -112,7 +115,7 @@ class SystemdCreds(Protector):
     @staticmethod
     def _has_tpm2() -> bool:
         return subprocess.run(["systemd-creds", "has-tpm2", "--quiet"], capture_output=True,
-                              timeout=10, check=False).returncode == 0
+                              timeout=10, check=False, env=child_env(KEYSTORE_ENV)).returncode == 0
 
     @property
     def protection(self) -> str:  # type: ignore[override]
@@ -159,7 +162,7 @@ class MacKeychain(Protector):
 
     def destroy(self, ref: str, blob: bytes) -> None:
         subprocess.run(["security", "delete-generic-password", "-a", ref, "-s", self._service(), *self._keychain()],
-                       capture_output=True, timeout=30, check=False)
+                       capture_output=True, timeout=30, check=False, env=child_env(KEYSTORE_ENV))
 
 
 class SecretService(Protector):
@@ -182,7 +185,8 @@ class SecretService(Protector):
         return base64.b64decode(_run(["secret-tool", "lookup", *self._attrs(ref)]).strip())
 
     def destroy(self, ref: str, blob: bytes) -> None:
-        subprocess.run(["secret-tool", "clear", *self._attrs(ref)], capture_output=True, timeout=30, check=False)
+        subprocess.run(["secret-tool", "clear", *self._attrs(ref)], capture_output=True, timeout=30, check=False,
+                       env=child_env(KEYSTORE_ENV))
 
 
 class WindowsDPAPI(Protector):

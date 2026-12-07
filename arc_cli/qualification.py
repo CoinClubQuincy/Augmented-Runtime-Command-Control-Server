@@ -23,6 +23,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Iterable
 
 from .library import LibraryStore, MutationContext, canonical, digest, utcnow
+from .procenv import child_env
 
 MAX_ENTRIES = 20_000
 MAX_EXPANDED = 1_000_000_000
@@ -83,8 +84,8 @@ def _tool(command: list[str], timeout: int = 180) -> dict[str, Any]:
     started = time.monotonic()
     try:
         run = subprocess.run([executable, *command[1:]], text=True, capture_output=True,
-                             timeout=timeout, env={**os.environ, "NO_COLOR": "1",
-                                                   "SYFT_CHECK_FOR_APP_UPDATE": "false"})
+                             timeout=timeout, env=child_env(("TRIVY_*", "GRYPE_*", "SYFT_*"),
+                                           inject={"NO_COLOR": "1", "SYFT_CHECK_FOR_APP_UPDATE": "false"}))
         output = (run.stdout + "\n" + run.stderr).strip()
         return {"tool": command[0], "available": True, "exit": run.returncode,
                 "duration_ms": round((time.monotonic() - started) * 1000),

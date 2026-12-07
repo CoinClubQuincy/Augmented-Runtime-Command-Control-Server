@@ -18,6 +18,12 @@ import sys
 import tempfile
 from pathlib import Path
 from typing import Any
+try:
+    from arc_cli.procenv import AWS_ENV, child_env
+except ImportError:  # run directly as a script
+    import sys as _sys
+    _sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from arc_cli.procenv import AWS_ENV, child_env
 
 
 # Keep this catalogue declarative and read-only.  Add a service here before it
@@ -61,7 +67,7 @@ def _run(name: str) -> dict[str, Any]:
         # A credential_process may spawn TPM helpers. Start an isolated process
         # group so a timeout removes the entire tree, not only the AWS parent.
         process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                   text=True, start_new_session=True)
+                                   text=True, start_new_session=True, env=child_env(AWS_ENV))
         stdout, stderr = process.communicate(timeout=20)
     except subprocess.TimeoutExpired:
         os.killpg(process.pid, signal.SIGTERM)

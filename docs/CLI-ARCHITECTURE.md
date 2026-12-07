@@ -129,6 +129,7 @@ Every leaf action in the registry must contain:
 | `resource_class`, `lock` | concurrency and resource governance |
 | `preconditions` | health, dependencies, credentials, work state |
 | `dry_run`, `idempotent`, `timeout` | execution behavior |
+| `env` | extra environment variable names (or `PREFIX_*`) the provider may receive; credential-like names are refused |
 | `evidence`, `receipt`, `audit_event` | mandatory record contract |
 | `rollback`, `emergency_stop` | recovery contract |
 | `redactions` | secret/PII-safe input and output handling |
@@ -137,6 +138,16 @@ Every leaf action in the registry must contain:
 
 Registration fails if a mutating action omits evidence, rollback declaration, authority,
 or target constraints. "No rollback" must be explicit and raises the approval tier.
+
+Programs ARC starts never inherit its environment. They receive a constructed one
+(`arc_cli/procenv.py`): locale, `PATH`, `HOME`, temporary directories and the Windows
+basics; ARC's own non-secret configuration pointers (`ARC_*`, `XDG_*`) when the program is
+an ARC component or a registered provider; and the names the registry entry lists in
+`env`. Identity and approval switches (`ARC_SESSION_TOKEN`, `ARC_TRUST_ENV_IDENTITY`,
+`ARC_ACTOR`, and the rest) are never passed on. A credential-like name (token, secret,
+password, key, auth socket, connection URL) is passed only when one call site in the code
+names it exactly, never through a prefix or a registry entry; credentials come from the
+key service. `tests/test_procenv.py` fails if any runtime `subprocess` call omits `env=`.
 
 ## 6. Identity, seats, and authority
 

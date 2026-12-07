@@ -17,6 +17,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from .procenv import DOCKER_ENV, child_env
 from .registry import Command, Registry
 from .planner import rank_intent
 from .policy import authorize, request_hash
@@ -339,12 +340,15 @@ def _run_result(argv: list[str], timeout: int = 8, success_codes: tuple[int, ...
         return {"ok": False, "returncode": None, "stdout": "", "stderr": str(exc)}
 
 
-def provider_env() -> dict[str, str]:
-    env = os.environ.copy()
-    for key in ("ARC_SESSION_TOKEN", "ARC_TRUST_ENV_IDENTITY", "ARC_ALLOW_SELF_APPROVAL",
-                "ARC_ACTOR", "ARC_ROLE", "ARC_SEAT"):
-        env.pop(key, None)
-    return env
+# Local tool selectors the read-only probes need (docker, systemctl --user, git).
+PROBE_ENV = (*DOCKER_ENV, "DBUS_SESSION_BUS_ADDRESS")
+
+
+def provider_env(declared: tuple[str, ...] | list[str] = ()) -> dict[str, str]:
+    """Environment for a registered provider or probe: base names, ARC's own
+    configuration pointers and the names the registry entry declares. Never the
+    caller's credentials or identity switches (see procenv)."""
+    return child_env((*PROBE_ENV, *declared), arc_config=True)
 
 
 def dependency_report(reg: Registry, versions: bool = True) -> list[dict[str, Any]]:
@@ -1205,7 +1209,7 @@ def dispatch(cmd: Command, args: list[str], reg: Registry, dry_run: bool, assume
                 if nested_rc: result["error"] = nested.get("error")
         elif cmd.provider == "builtin" and cmd.operation in {"repo.task.check", "repo.task.run"}:
             p = subprocess.run(argv, text=True, capture_output=True,
-                               timeout=int(cmd.raw.get("timeout", 3600)), env=provider_env())
+                               timeout=int(cmd.raw.get("timeout", 3600)), env=provider_env(cmd.raw.get("env", ())))
             result["data"] = {"argv": argv, "stdout": p.stdout[-100_000:], "stderr": p.stderr[-100_000:]}
             if p.returncode not in cmd.raw.get("success_codes", [0]):
                 raise RuntimeError(f"registered repository task exited {p.returncode}")
@@ -1221,7 +1225,7 @@ def dispatch(cmd: Command, args: list[str], reg: Registry, dry_run: bool, assume
             capture = json_mode or cmd.raw.get("capture", False)
             p = subprocess.run(argv, text=True, capture_output=capture,
                                cwd=expand(cmd.raw["cwd"]) if cmd.raw.get("cwd") else None,
-                               timeout=int(cmd.raw.get("timeout", 600)), env=provider_env())
+                               timeout=int(cmd.raw.get("timeout", 600)), env=provider_env(cmd.raw.get("env", ())))
             if capture:
                 result["data"] = {"stdout": p.stdout, "stderr": p.stderr}
             success_codes = cmd.raw.get("success_codes", [0])

@@ -17,6 +17,7 @@ from .portfolio_api import new_token, read_token
 from .portfolio_client import Client, chat
 from .portfolio_graph import CATALOG
 from . import attribution
+from .procenv import child_env
 
 
 def default_state_directory():
@@ -51,8 +52,7 @@ def launch_local(directory, port=8769):
     prefix=[sys.executable,'--fixture-worker'] if getattr(sys,'frozen',False) else [sys.executable,'-m','arc_cli.portfolio_api']
     args=prefix+['serve','--db',str(root/'demo.sqlite3'),'--client-token-file',str(files[0]),'--operator-token-file',str(files[1]),'--port',str(port)]
     options={'creationflags':subprocess.DETACHED_PROCESS|subprocess.CREATE_NEW_PROCESS_GROUP} if os.name=='nt' else {'start_new_session':True}
-    env=os.environ.copy()
-    if getattr(sys,'frozen',False): env['PYINSTALLER_RESET_ENVIRONMENT']='1'
+    env=child_env(('PYTHONPATH',),arc_config=True,inject={'PYINSTALLER_RESET_ENVIRONMENT':'1'} if getattr(sys,'frozen',False) else None)
     with (root/'worker.log').open('ab') as log:
         process=subprocess.Popen(args,stdin=subprocess.DEVNULL,stdout=log,stderr=log,env=env,**options)
     client.process=process

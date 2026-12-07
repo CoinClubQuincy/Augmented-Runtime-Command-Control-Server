@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from .library import LibraryStore, MutationContext, digest, utcnow
+from .procenv import child_env
 
 
 def _sha(path: Path) -> str:
@@ -26,7 +27,8 @@ def _sha(path: Path) -> str:
 
 def _run(command: list[str], timeout: int = 300) -> dict[str, Any]:
     try:
-        result = subprocess.run(command, text=True, capture_output=True, timeout=timeout)
+        result = subprocess.run(command, text=True, capture_output=True, timeout=timeout,
+                                env=child_env(arc_config=True))
         output = (result.stdout + "\n" + result.stderr).strip()
         return {"command": command[:3], "exit": result.returncode,
                 "output_digest": "sha256:" + hashlib.sha256(output.encode()).hexdigest(),

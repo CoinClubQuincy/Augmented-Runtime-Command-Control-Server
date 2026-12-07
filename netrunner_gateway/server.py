@@ -46,6 +46,7 @@ def observe(capability: str, session_file: Path) -> dict:
     words = CAPABILITIES.get(capability)
     if words is None:
         raise ValueError("unsupported capability")
+    from arc_cli.procenv import child_env
     from arc_cli.registry import Registry
     registry = Registry.load(os.environ.get("ARC_REGISTRY"))
     command, rest = registry.match(list(words), "arc")
@@ -55,6 +56,7 @@ def observe(capability: str, session_file: Path) -> dict:
     proc = subprocess.run(
         [str(ROOT / "bin" / "arc"), "--json", "--verbose", "--session-file", str(session_file), *words],
         cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, timeout=20, check=False,
+        env=child_env(arc_config=True),
     )
     if len(proc.stdout) > MAX_RESPONSE:
         raise ValueError("response too large")

@@ -15,6 +15,7 @@ import subprocess
 from pathlib import Path
 from typing import Any, Iterable
 from .planner import rank_intent
+from .procenv import DOCKER_ENV, child_env
 
 
 SCHEMA = "arc.factory/v1"
@@ -107,7 +108,7 @@ def cited_search(query: str, limit: int = 50) -> dict[str, Any]:
 def _seat_status() -> dict[str, Any]:
     command = [str(_arc_bin() / "arc-seat"), "status"]
     try:
-        p = subprocess.run(command, capture_output=True, text=True, timeout=3)
+        p = subprocess.run(command, capture_output=True, text=True, timeout=3, env=child_env(arc_config=True))
         return {"state": "live" if p.returncode == 0 else "unavailable", "text": (p.stdout or p.stderr).strip()}
     except (OSError, subprocess.TimeoutExpired) as exc:
         return {"state": "unavailable", "error": str(exc)}
@@ -115,7 +116,8 @@ def _seat_status() -> dict[str, Any]:
 
 def _docker() -> dict[str, Any]:
     try:
-        p = subprocess.run(["docker", "service", "ls", "--format", "{{.Name}} {{.Replicas}}"], capture_output=True, text=True, timeout=5)
+        p = subprocess.run(["docker", "service", "ls", "--format", "{{.Name}} {{.Replicas}}"], capture_output=True, text=True, timeout=5,
+                           env=child_env(DOCKER_ENV))
         if p.returncode: return {"state": "unavailable", "error": p.stderr.strip()[:400]}
         rows = [line for line in p.stdout.splitlines() if line.strip()]
         unhealthy = [r for r in rows if "/" in r and r.split()[-1].split("/")[0] != r.split()[-1].split("/")[-1]]
