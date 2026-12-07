@@ -1,3 +1,4 @@
+# Template: render with scripts/render-systemd-units.py before installing.
 [Unit]
 Description=Smith — ARC independent integrity, hallucination, malware, spam, and targeting inspector
 After=local-fs.target
@@ -5,11 +6,11 @@ ConditionPathExists=/srv/home-cloud/arc/library/library.sqlite3
 
 [Service]
 Type=oneshot
-User=q
-Group=q
-ExecStart=/home/q/home-cloud/arc/bin/arc-integrity scan
-Environment=HOME=/home/q
-Environment=ARC_SOURCE=/home/q/home-cloud/arc/spine-v3
+User=@ARC_USER@
+Group=@ARC_USER@
+ExecStart=@ARC_HOME@/home-cloud/arc/bin/arc-integrity scan
+Environment=HOME=@ARC_HOME@
+Environment=ARC_SOURCE=@ARC_HOME@/home-cloud/arc/spine-v3
 Environment=ARC_STATE=/srv/home-cloud/arc
 Environment=ARC_LIBRARY_STATE=/srv/home-cloud/arc/library/library.sqlite3
 NoNewPrivileges=true

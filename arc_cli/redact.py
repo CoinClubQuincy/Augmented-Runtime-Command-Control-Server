@@ -142,13 +142,13 @@ _SELFTEST = [
     ("AKIAIOSFODNN7EXAMPLE", "aws-access-key-id"),
     ("ghp_" + "a" * 36, "github-token"),
     ("github_pat_" + "b" * 30, "github-pat"),
-    ("xoxb-123456789012-abcdefABCDEF", "slack-token"),
+    ("xoxb-123456789012-abcdefABCDEF", "slack-token"),  # secret-scan: allow (redaction self-test fixture)
     ("AIza" + "c" * 35, "gcp-api-key"),
     ("sk-ant-" + "d" * 40, "model-api-key"),
-    ("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV1adQssw5c", "jwt"),
+    ("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV1adQssw5c", "jwt"),  # secret-scan: allow (redaction self-test fixture)
     ('password = "hunter2secret"', "keyed-secret"),
     ("aws_secret_access_key=" + "E" * 40, "aws-secret-access-key"),
-    ("postgres://user:supersecretpw@db:5432/x", "url-password"),
+    ("postgres://user:supersecretpw@db:5432/x", "url-password"),  # secret-scan: allow (redaction self-test fixture)
     ("sk_live_" + "f" * 24, "stripe-key"),
 ]
 

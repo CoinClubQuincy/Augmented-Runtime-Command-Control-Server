@@ -569,7 +569,7 @@ The documentation generator maintains the consolidated context and capability in
 | Understand evidence collection | [Data plane](docs/FACTORY-DATA-PLANE.md), [evaluation](docs/LLM-EVALUATION.md) |
 | Explore knowledge and acquisition | [Library](docs/LIBRARY-OF-ALEXANDRIA.md) |
 | Review security | [Security](SECURITY.md), [security scan catalog](docs/SECURITY-SCAN-CATALOG.md) |
-| Read historical engineering records | [System audit](docs/SYSTEM-AUDIT.md), [reconciliation](docs/RECONCILIATION.md), [pilot passover](docs/PILOT-PASSOVER.md) |
+| Read historical engineering records | [Reconciliation](docs/RECONCILIATION.md), [server coverage](docs/SERVER-COVERAGE.md) |
 | Connect the NetRunner mobile client | [NetRunner overview](docs/NETRUNNER.md), [gateway](docs/NETRUNNER-GATEWAY.md), [Stella integration](docs/NETRUNNER-STELLA.md) |
 | Review unresolved capabilities | [Roadmap](docs/portfolio/ROADMAP.md) |
 | Verify presentation claims | [Verification](docs/portfolio/VERIFICATION.md) |
@@ -1488,7 +1488,7 @@ Closing a client differs from shutting down the runtime host. No local execution
 Generated from `arc_cli/registry.json`; do not edit manually. Registry classification is not independent runtime verification.
 
 Schema: `arc.registry/v3`
-Registry Git blob: `13a8a06770c46ff5ad0edda393b33901d000ce40`
+Registry Git blob: `c192b8283e6048295f16d379f9f904118621dbaa`
 
 Commands: **705** (50 experimental, 611 operational, 44 planned).
 

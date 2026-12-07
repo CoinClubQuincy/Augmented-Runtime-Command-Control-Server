@@ -21,9 +21,16 @@ SCHEMA = "arc.factory/v1"
 ROOTS = (
     ("arc", Path("/srv/home-cloud/arc")),
     ("junior", Path("/srv/home-cloud/junior")),
-    ("home-cloud", Path("/home/q/home-cloud")),
-    ("junior-home", Path("/home/q/junior")),
+    ("home-cloud", Path.home() / "home-cloud"),
+    ("junior-home", Path.home() / "junior"),
 )
+
+
+def _arc_bin() -> Path:
+    """ARC's executables: $ARC_BIN, else ~/home-cloud/arc/bin of the account running ARC."""
+    return Path(os.environ.get("ARC_BIN", str(Path.home() / "home-cloud" / "arc" / "bin")))
+
+
 TEXT_SUFFIXES = {".md", ".txt", ".json", ".jsonl", ".yaml", ".yml", ".log", ".py", ".sh"}
 DENY_PARTS = {".git", "node_modules", "__pycache__", ".venv", "vendor", "secrets", "credential", "credentials"}
 DENY_NAMES = {".env", "id_rsa", "id_ed25519", "authorized_keys", "known_hosts"}
@@ -98,7 +105,7 @@ def cited_search(query: str, limit: int = 50) -> dict[str, Any]:
 
 
 def _seat_status() -> dict[str, Any]:
-    command = ["/home/q/home-cloud/arc/bin/arc-seat", "status"]
+    command = [str(_arc_bin() / "arc-seat"), "status"]
     try:
         p = subprocess.run(command, capture_output=True, text=True, timeout=3)
         return {"state": "live" if p.returncode == 0 else "unavailable", "text": (p.stdout or p.stderr).strip()}
@@ -339,12 +346,12 @@ def context_packet(store: Any, reg: Any, actor: dict[str, Any], args: list[str])
 
 def orchestration_status(reg: Any) -> dict[str, Any]:
     # The server-native Factory baseline deliberately has no Ansible dependency.
-    # Every required muscle lives on Bureauify-server and is reached only through
+    # Every required muscle lives on the ARC host and is reached only through
     # registered ARC commands; cloud/GitHub are optional evidence/delivery adapters.
     adapters = {"systemd": "/usr/bin/systemctl", "docker-swarm": "/usr/bin/docker",
                 "local-git": "/usr/bin/git", "local-tests": "/usr/bin/python3",
-                "local-vm": "/home/q/home-cloud/arc/bin/arc-vm", "local-backup": "/home/q/home-cloud/arc/bin/arc-backup",
-                "local-work": "/home/q/home-cloud/arc/bin/arc-work"}
+                "local-vm": str(_arc_bin() / "arc-vm"), "local-backup": str(_arc_bin() / "arc-backup"),
+                "local-work": str(_arc_bin() / "arc-work")}
     rows = [{"adapter": key, "path": path, "available": Path(path).exists(), "mode": "registered-adapter-only"} for key, path in adapters.items()]
     return contract({"adapters": rows, "registered_commands": len(reg.commands),
                      "execution_rule": "No arbitrary passthrough. Local server actions must be registered, policy-checked, locked, independently verified, and receipt-producing.",
@@ -415,7 +422,8 @@ def self_audit(store: Any, reg: Any, args: list[str]) -> dict[str, Any]:
         missing = [str(p) for p in required if not p.exists()]
         check("continuity.required-ledgers", not missing, missing, "critical")
     if scope in {"full", "documentation"}:
-        docs = [Path("/home/q/home-cloud/arc/spine/docs/FACTORY-OS.md"), Path("/home/q/home-cloud/arc/spine/docs/AUDIT-PLAN-EXECUTE.md"), Path("/home/q/home-cloud/arc/spine/docs/PILOT-PASSOVER.md")]
+        spine_docs = _arc_bin().parent / "spine" / "docs"
+        docs = [spine_docs / "FACTORY-OS.md", spine_docs / "AUDIT-PLAN-EXECUTE.md"]
         missing = [str(p) for p in docs if not p.exists()]
         check("documentation.operating-doctrine", not missing, missing)
     if scope in {"full", "security"}:

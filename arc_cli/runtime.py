@@ -1024,7 +1024,7 @@ def builtin(name: str, reg: Registry, args: list[str], store: StateStore | None 
             "surface_count": len(reg.surface_classes),
             "coverage": coverage_report(reg),
             "policy": {"seats": reg.roles, "roles": reg.seats},
-            "map": "docs/SYSTEM-AUDIT.md", "contract": "docs/CLI-ARCHITECTURE.md",
+            "map": "docs/SERVER-COVERAGE.md", "contract": "docs/CLI-ARCHITECTURE.md",
         }
     if name == "doctor":
         errors = reg.errors(); operational = [c for c in reg.commands if c.maturity == "operational"]

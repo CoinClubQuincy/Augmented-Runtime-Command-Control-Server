@@ -2,7 +2,7 @@
 
 ## Purpose
 
-ARC Factory OS is the single governed control plane for Bureauify-server. It is
+ARC Factory OS is the single governed control plane for its host. It is
 the authority boundary and continuity record for humans, Pilots, Junior,
 workers, builds, deployments, incidents, evidence, and factory infrastructure.
 It does **not** replace Docker, AWS, GitHub, Xcode, or Junior: those are
