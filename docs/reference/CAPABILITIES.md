@@ -3,9 +3,9 @@
 Generated from `arc_cli/registry.json`; do not edit manually. Registry classification is not independent runtime verification.
 
 Schema: `arc.registry/v3`
-Registry Git blob: `c192b8283e6048295f16d379f9f904118621dbaa`
+Registry Git blob: `4cdc23c618e2dd38df9906e962eba7d775f044c7`
 
-Commands: **705** (50 experimental, 611 operational, 44 planned).
+Commands: **706** (50 experimental, 612 operational, 44 planned).
 
 | Command ID | Command | Domain | Effect | Maturity |
 | --- | --- | --- | --- | --- |
@@ -210,6 +210,7 @@ Commands: **705** (50 experimental, 611 operational, 44 planned).
 | factory.audit.full | audit full | governance | observe | operational |
 | factory.briefing | briefing | governance | observe | operational |
 | factory.broker.capability-grant | broker capability-grant | governance | record | operational |
+| factory.broker.capability-revoke | broker capability-revoke | governance | record | operational |
 | factory.broker.handoff-accept | broker handoff-accept | governance | record | operational |
 | factory.broker.handoff-create | broker handoff-create | governance | record | operational |
 | factory.broker.job-assign | broker job-assign | governance | mutate | operational |

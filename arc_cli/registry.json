@@ -10030,6 +10030,25 @@
       ]
     },
     {
+      "id": "factory.broker.capability-revoke",
+      "path": "broker capability-revoke",
+      "summary": "Revoke a job capability grant before it expires",
+      "domain": "governance",
+      "provider": "builtin",
+      "operation": "factory.broker.capability-revoke",
+      "effect": "record",
+      "s_level": "S0",
+      "maturity": "operational",
+      "surfaces": [
+        "both"
+      ],
+      "evidence": "capability-revoked",
+      "seats": [
+        "command",
+        "pilot"
+      ]
+    },
+    {
       "id": "factory.broker.job-start",
       "path": "broker job-start",
       "summary": "Move an assigned job into controlled running state",

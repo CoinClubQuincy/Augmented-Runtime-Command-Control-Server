@@ -265,6 +265,13 @@ class CliTests(unittest.TestCase):
         self.assertEqual(4, rc)
         self.assertIn("revoked", json.loads(out)["error"])
 
+    def test_session_token_is_never_accepted_on_the_command_line(self):
+        for argv in (["--session", "tok-value-123", "identity", "show"], ["--session=tok-value-123", "identity", "show"]):
+            rc, out, err = self.run_cli("arc", ["--json", *argv])
+            self.assertEqual(2, rc, argv)
+            self.assertIn("--session-file", err)
+            self.assertNotIn("tok-value-123", out + err)
+
     def test_session_delivery_reuses_secure_existing_directory(self):
         sessions = Path(self.temp.name) / "sessions"
         sessions.mkdir(mode=0o700)

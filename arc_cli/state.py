@@ -394,9 +394,31 @@ class StateStore:
         return fixed
     def grant_capability(self, agent_id: str, job_id: str, capability: str, scope: str, minutes: int=30) -> dict[str, Any]:
         if not self.agent(agent_id): raise ValueError("unknown agent")
+        if not scope.strip() or any(c.isspace() for c in scope.strip()): raise ValueError("scope must be '*', a command id or a dotted prefix of one")
+        if not 1<=minutes<=24*60: raise ValueError("capability lifetime must be 1..1440 minutes")
         cid="CAP-"+uuid.uuid4().hex[:12]; expiry=(dt.datetime.now(dt.timezone.utc)+dt.timedelta(minutes=minutes)).isoformat()
         with self.db:self.db.execute("INSERT INTO factory_capabilities VALUES (?,?,?,?,?,?,?,?)",(cid,agent_id,job_id or None,capability,scope,expiry,None,_now()))
         return {"id":cid,"agent_id":agent_id,"job_id":job_id,"capability":capability,"scope":scope,"expires_at":expiry}
+    def revoke_capability(self, cid: str, actor: str) -> dict[str, Any]:
+        with self.db:
+            changed=self.db.execute("UPDATE factory_capabilities SET revoked_at=? WHERE id=? AND revoked_at IS NULL",(_now(),cid)).rowcount
+            if not changed: raise ValueError("capability unknown or already revoked")
+            self.event("capability.revoked",{"id":cid,"actor":actor})
+        return dict(self.db.execute("SELECT * FROM factory_capabilities WHERE id=?",(cid,)).fetchone())
+    def active_capability(self, agent_id: str, job: dict[str, Any], capability: str="job.execute") -> dict[str, Any] | None:
+        """An unexpired, unrevoked grant letting this agent run this job.
+
+        The grant names the agent, optionally the job, a capability (``job.execute`` or the
+        job's command id) and a scope: ``*``, the job's command id, or a dotted prefix of it
+        (``repo.task`` covers ``repo.task.run``). Nothing else satisfies it."""
+        command=job.get("command_id","")
+        rows=self.db.execute("SELECT * FROM factory_capabilities WHERE agent_id=? AND revoked_at IS NULL AND expires_at>? AND (job_id IS NULL OR job_id=?) AND capability IN (?,?)",
+                             (agent_id,_now(),job["id"],capability,command)).fetchall()
+        for row in rows:
+            scope=row["scope"].strip()
+            if scope=="*" or command==scope or command.startswith(scope+"."):
+                return dict(row)
+        return None
     def create_handoff(self, job_id: str, from_agent: str, to_agent: str, payload: dict[str, Any], minutes: int=120) -> dict[str, Any]:
         hid="HOF-"+uuid.uuid4().hex[:10]; now=_now(); expiry=(dt.datetime.now(dt.timezone.utc)+dt.timedelta(minutes=minutes)).isoformat()
         with self.db:self.db.execute("INSERT INTO factory_handoffs VALUES (?,?,?,?,?,?,?,?,?)",(hid,job_id or None,from_agent,to_agent or None,"offered",json.dumps(_redact(payload)),expiry,now,now))
@@ -406,7 +428,8 @@ class StateStore:
         if not row:return None
         value=dict(row);value["payload"]=json.loads(value.pop("payload_json"));return value
     def accept_handoff(self,hid: str,agent: str)->dict[str,Any]:
-        with self.db: changed=self.db.execute("UPDATE factory_handoffs SET to_agent=?,state='accepted',updated_at=? WHERE id=? AND state='offered'",(agent,_now(),hid)).rowcount
+        # A handoff addressed to one agent can only be accepted by that agent.
+        with self.db: changed=self.db.execute("UPDATE factory_handoffs SET to_agent=?,state='accepted',updated_at=? WHERE id=? AND state='offered' AND (to_agent IS NULL OR to_agent=?) AND (expires_at IS NULL OR expires_at>?)",(agent,_now(),hid,agent,_now())).rowcount
         if not changed:raise ValueError("handoff unavailable")
         return self.handoff(hid) or {}
 

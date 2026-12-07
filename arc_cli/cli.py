@@ -96,7 +96,7 @@ def render(result: dict[str, Any], fmt: str | None, query: str | None, quiet: bo
 def _usage(surface: str) -> None:
     print(f"""{surface} — {'Junior console over the unified Arc graph' if surface == 'jr' else 'the command spine for the entire box'}
 
-usage: {surface} [--json|--jsonl] [--dry-run] [--yes] [--approval ID] [--model ID] [--session TOKEN] <noun> <verb> [args...]
+usage: {surface} [--json|--jsonl] [--dry-run] [--yes] [--approval ID] [--model ID] [--session-file PATH] <noun> <verb> [args...]
 
 start here:
   {surface} context                 bounded orientation packet
@@ -221,10 +221,11 @@ def main(surface: str, argv: list[str] | None = None) -> int:
             v = _val(flag);  model = v
             if v is None: return 2
             i += 2
-        elif flag == "--session":
-            v = _val(flag);  session_token = v
-            if v is None: return 2
-            i += 2
+        elif flag == "--session" or flag.startswith("--session="):
+            # A token on the command line is visible to every account through the process
+            # table and lands in shell history. Only a private file (or the environment) is accepted.
+            print(f"{surface}: --session TOKEN is not accepted; use --session-file PATH", file=sys.stderr)
+            return 2
         elif flag == "--session-file":
             v = _val(flag); session_file = v
             if v is None: return 2
