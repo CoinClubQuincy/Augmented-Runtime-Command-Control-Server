@@ -61,8 +61,9 @@ _R = [
     ("tailnet-host", r"\b[a-z0-9-]+\.[a-z0-9-]+\.ts\.net\b"),
 ]
 RULES = [(n, re.compile(p)) for n, p in _R]
+BINARY_STRINGS = re.compile(rb"[\x20-\x7e]{6,}")
 PRIVATE_KEY = re.compile(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY(?: BLOCK)?-----")
-SECRET_FILE = re.compile(r"(?i)(^|/)(\.env(\.[^/]*)?|[^/]*\.(pem|key|p12|pfx|jks|keystore|mobileprovision|provisionprofile|ppk|kdbx|tfvars|signing-key|token)|id_(rsa|dsa|ecdsa|ed25519)|credentials(\.json)?|[^/]*service[-_]?account[^/]*\.json|GoogleService-Info\.plist|google-services\.json|\.npmrc|\.netrc|\.pypirc|terraform\.tfstate(\.backup)?|keystore\.properties|local\.properties)$")
+SECRET_FILE = re.compile(r"(?i)(^|/)(\.env(\.[^/]*)?|[^/]*\.(pem|key|p12|pfx|jks|keystore|mobileprovision|provisionprofile|ppk|kdbx|tfvars|signing-key|token)|id_(rsa|dsa|ecdsa|ed25519)|credentials(\.json)?|[^/]*service[-_]?account[^/]*\.json|GoogleService-Info\.plist|google-services\.json|\.npmrc|\.netrc|\.pypirc|terraform\.tfstate(\.backup)?|keystore\.properties|local\.properties|[^/]*\.pyc|[^/]*\.sqlite3?(-wal|-shm)?|[^/]*\.db)$")
 # Example networks used in tests and docs of endpoint validation stay allowed by the marker.
 PLACEHOLDER = re.compile(r"(?i)(x{4,}|\*{3,}|\.\.\.|<[^>]+>|\$\{|\{\{|example|placeholder|your[_-]|changeme|dummy|redacted|sample|fake|not-a-|replace|process\.env|os\.environ|getenv|keychain)")
 
@@ -137,6 +138,10 @@ def run(files: list[tuple[str, bytes]]) -> list[tuple[str, str, int, str]]:
         if SECRET_FILE.search(base):
             findings.append((name, "secret-bearing-file", 0, f"{len(data)} bytes"))
         if b"\x00" in data[:8000]:
+            # Binary: scan printable runs, which is where compiled bytecode, archives and
+            # databases keep string constants and embedded source paths.
+            text = "\n".join(r.decode("ascii") for r in BINARY_STRINGS.findall(data))
+            findings += [(f, r, 0, v) for f, r, _l, v in scan_text(name, text)]
             continue
         findings += scan_text(name, data.decode("utf-8", "replace"))
     return findings
