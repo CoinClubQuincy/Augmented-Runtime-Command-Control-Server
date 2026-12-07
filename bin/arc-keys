@@ -1,0 +1,11 @@
+#!/usr/bin/env python3
+"""ARC Key Service command line. See docs/KEY-SERVICE.md."""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from arc_cli.keyservice import main  # noqa: E402
+
+sys.exit(main())

@@ -154,12 +154,18 @@ def handler_for(token: str, session_file: Path, executor=observe, jobs=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--token-file", type=Path, required=True)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--token-file", type=Path, help="owner-only file holding the gateway token")
+    source.add_argument("--token-key", help="name of the gateway token in the ARC Key Service (preferred)")
     parser.add_argument("--session-file", type=Path, required=True)
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--jobs-directory", type=Path, help="Optional private directory for durable observation jobs")
     args = parser.parse_args()
-    token = read_private(args.token_file)
+    if args.token_key:
+        from arc_cli.keyservice import KeyService
+        token = KeyService().get(args.token_key, actor="process:netrunner-gateway").decode("utf-8").strip()
+    else:
+        token = read_private(args.token_file)
     if len(token) < 32 or any(c.isspace() for c in token):
         parser.error("gateway token must be at least 32 non-whitespace characters")
     read_private(args.session_file)

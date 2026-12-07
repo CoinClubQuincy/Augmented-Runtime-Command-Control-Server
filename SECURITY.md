@@ -4,7 +4,7 @@ Do not use production credentials, real private files or host providers for port
 
 ## Repository secret policy
 
-No credential, API key, private key, wallet seed, host account, home-directory path, private address or tailnet name belongs in this repository or its history. Secrets live only on the host, in owner-only files or the operating system's key store, never in tracked files or committed environment files.
+No credential, API key, private key, wallet seed, host account, home-directory path, private address or tailnet name belongs in this repository or its history. Secrets live only in the [ARC Key Service](docs/KEY-SERVICE.md), sealed by the host's TPM or OS key store, never in tracked files, environment variables or plain files.
 
 - `tools/secret_scan.py` runs on every pull request and push (`secret-scan` job). Run `python3 tools/secret_scan.py` before committing and `python3 tools/secret_scan.py --history` to audit every reachable blob. Findings print masked.
 - A deliberate fixture, such as a redaction self-test, carries `secret-scan: allow` with a reason on the same line. The marker never exempts private keys or secret-bearing file types.
