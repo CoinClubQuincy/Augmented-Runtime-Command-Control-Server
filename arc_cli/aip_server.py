@@ -11,12 +11,17 @@ To run one, an objective names a fixture capability in an acceptance check:
 
     {"id": "fixed", "description": "...", "check": {"kind": "capability", "capability": "fixture.engineering"}}
 
-Two credentials, as in the fixture gateway: the client token submits and reads; only the operator
-token decides approvals.
+Every client has its own token from the client registry (arc_cli/aip_tokens.py): scoped, expiring
+and revocable, and bound to a principal kind. Only a human principal's token can decide approvals.
+A client reads the objectives it submitted unless it holds ``objectives:read-all``.
 
-    python -m arc_cli.aip_server token client.token
-    python -m arc_cli.aip_server token operator.token
-    python -m arc_cli.aip_server serve --db arc-aip.db --client-token-file client.token --operator-token-file operator.token
+    python -m arc_cli.aip_server client issue --registry clients.db --name "ARC Desktop" \
+        --principal human --scope objectives:read-all --scope approvals:decide --ttl 30d --out desktop.token
+    python -m arc_cli.aip_server client issue --registry clients.db --name worker-1 \
+        --principal agent --scope objectives:read --scope objectives:write --ttl 12h --out worker.token
+    python -m arc_cli.aip_server client list --registry clients.db
+    python -m arc_cli.aip_server client revoke --registry clients.db tk-0123456789abcdef
+    python -m arc_cli.aip_server serve --db arc-aip.db --registry clients.db
 """
 from __future__ import annotations
 
@@ -34,7 +39,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
-from .portfolio_api import new_token, read_token
+from .aip_tokens import Registry, TokenError, parse_ttl, write_token_file
 from .portfolio_graph import CATALOG, STAGES, Store, canonical, graph
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "interop" / "aip" / "tools"))
@@ -71,19 +76,22 @@ class AIPStore:
         self.store = Store(path)
         self.db = self.store.db
         self.db.execute("""CREATE TABLE IF NOT EXISTS aip_objectives(id TEXT PRIMARY KEY, client_request_id TEXT UNIQUE NOT NULL,
-            request TEXT NOT NULL, run TEXT, blocked TEXT, denied INTEGER NOT NULL DEFAULT 0, cancelled INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL)""")
+            request TEXT NOT NULL, run TEXT, blocked TEXT, denied INTEGER NOT NULL DEFAULT 0, cancelled INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL,
+            owner TEXT NOT NULL DEFAULT '')""")
+        if "owner" not in [r[1] for r in self.db.execute("PRAGMA table_info(aip_objectives)")]:
+            self.db.execute("ALTER TABLE aip_objectives ADD COLUMN owner TEXT NOT NULL DEFAULT ''")
 
     def close(self):
         self.store.close()
 
     # ---- submission ----------------------------------------------------------------------
-    def submit(self, request: dict) -> tuple[int, dict]:
+    def submit(self, request: dict, owner: str) -> tuple[int, dict]:
         problems = validate("objective-request", request)
         if problems:
             raise Refusal(400, "invalid", "; ".join(problems[:5]))
-        row = self.db.execute("SELECT id, request FROM aip_objectives WHERE client_request_id=?", (request["client_request_id"],)).fetchone()
+        row = self.db.execute("SELECT id, request, owner FROM aip_objectives WHERE client_request_id=?", (request["client_request_id"],)).fetchone()
         if row:
-            if row["request"] != canonical(request):
+            if row["owner"] != owner or row["request"] != canonical(request):
                 raise Refusal(409, "conflict", "client_request_id was already used with a different request.")
             return 200, self.objective(row["id"])
         fixtures = [c["check"]["capability"][len("fixture."):] for c in request["acceptance"]
@@ -98,11 +106,24 @@ class AIPStore:
         oid = "ob-" + uuid4().hex
         if not blocked:
             run = self.store.submit(fixtures[0])
-        self.db.execute("INSERT INTO aip_objectives(id,client_request_id,request,run,blocked,created) VALUES(?,?,?,?,?,?)",
-                        (oid, request["client_request_id"], canonical(request), run, blocked, time.time()))
+        self.db.execute("INSERT INTO aip_objectives(id,client_request_id,request,run,blocked,created,owner) VALUES(?,?,?,?,?,?,?)",
+                        (oid, request["client_request_id"], canonical(request), run, blocked, time.time(), owner))
         return 201, self.objective(oid)
 
     # ---- reading ------------------------------------------------------------------------
+    def visible(self, oid: str, client) -> None:
+        """Another client's objective is reported as absent, not forbidden."""
+        row = self._row(oid)
+        if not client.may("objectives:read-all") and row["owner"] != client.id:
+            raise Refusal(404, "not_found", "No objective with that id.")
+
+    def ids(self, client) -> list[str]:
+        if client.may("objectives:read-all"):
+            rows = self.db.execute("SELECT id FROM aip_objectives ORDER BY created DESC LIMIT 200")
+        else:
+            rows = self.db.execute("SELECT id FROM aip_objectives WHERE owner=? ORDER BY created DESC LIMIT 200", (client.id,))
+        return [r[0] for r in rows]
+
     def _row(self, oid: str):
         row = self.db.execute("SELECT * FROM aip_objectives WHERE id=?", (oid,)).fetchone()
         if not row:
@@ -266,10 +287,11 @@ def manifest() -> dict:
 class Server(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, db, client, operator, port=8771, host="127.0.0.1"):
-        if client == operator or min(len(client), len(operator)) < 32:
-            raise ValueError("separate client and operator credentials are required")
-        self.db_path, self.client_token, self.operator_token = str(db), client, operator
+    def __init__(self, db, registry, port=8771, host="127.0.0.1"):
+        if host not in ("127.0.0.1", "::1"):
+            raise ValueError("the AIP runtime binds to loopback only; reach it through an SSH tunnel")
+        Registry(registry).close()  # refuses a missing, shared or world-readable registry
+        self.db_path, self.registry_path = str(db), str(registry)
         self.stopping = threading.Event()
         AIPStore(self.db_path).close()
         super().__init__((host, port), Handler)
@@ -299,13 +321,20 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def role(self):
-        header = self.headers.get("Authorization", "")
-        if hmac.compare_digest(header, "Bearer " + self.server.operator_token):
-            return "operator"
-        if hmac.compare_digest(header, "Bearer " + self.server.client_token):
-            return "client"
-        raise Refusal(401, "unauthorized", "A valid bearer token is required.")
+    def client(self):
+        registry = Registry(self.server.registry_path)
+        try:
+            client = registry.authenticate(self.headers.get("Authorization", ""))
+        finally:
+            registry.close()
+        if client is None:
+            raise Refusal(401, "unauthorized", "A valid, unexpired bearer token is required.")
+        return client
+
+    @staticmethod
+    def need(client, *scopes):
+        if not any(client.may(s) for s in scopes):
+            raise Refusal(403, "forbidden", f"This token does not carry {' or '.join(scopes)}.")
 
     def body(self):
         n = int(self.headers.get("Content-Length") or 0)
@@ -333,29 +362,35 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, manifest())
         store = None
         try:
-            role = self.role()
+            client = self.client()
             store = AIPStore(self.server.db_path)
             if not write and url.path == f"{BASE}/capabilities":
                 return self.reply(200, {"capabilities": capabilities(), "next": None})
             if url.path == f"{BASE}/objectives":
                 if write:
-                    status, out = store.submit(self.body())
+                    self.need(client, "objectives:write")
+                    status, out = store.submit(self.body(), client.id)
                     return self.reply(status, out)
-                ids = [r[0] for r in store.db.execute("SELECT id FROM aip_objectives ORDER BY created DESC LIMIT 200")]
-                return self.reply(200, {"objectives": [store.objective(i) for i in ids], "next": None})
+                self.need(client, "objectives:read", "objectives:read-all")
+                return self.reply(200, {"objectives": [store.objective(i) for i in store.ids(client)], "next": None})
             m = OBJ.match(url.path)
             if not m:
                 raise Refusal(404, "not_found", "Unknown path.")
             oid, sub, item, approval = m.groups()
             if write and approval:
-                if role != "operator":
-                    raise Refusal(403, "forbidden", "Only the operator credential may decide approvals.")
+                self.need(client, "approvals:decide")
+                if client.principal != "human":
+                    raise Refusal(403, "forbidden", "Only a human principal may decide approvals.")
                 return self.reply(200, store.decide(oid, approval, self.body()))
             if write and sub == "cancel" and not item:
+                self.need(client, "objectives:write")
+                store.visible(oid, client)
                 self.body()
                 return self.reply(200, store.cancel(oid))
             if write:
                 raise Refusal(404, "not_found", "Unknown path.")
+            self.need(client, "objectives:read", "objectives:read-all")
+            store.visible(oid, client)
             if sub is None:
                 return self.reply(200, store.objective(oid))
             if sub == "events" and not item:
@@ -380,9 +415,9 @@ class Handler(BaseHTTPRequestHandler):
                 store.close()
 
 
-def start(db, client, operator, port=0):
+def start(db, registry, port=0):
     """Start the server and worker in background threads; returns (server, stop)."""
-    server = Server(db, client, operator, port)
+    server = Server(db, registry, port)
     worker = threading.Thread(target=server.worker, daemon=True)
     worker.start()
     threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True).start()
@@ -399,17 +434,49 @@ def start(db, client, operator, port=0):
 def main(argv=None):
     p = argparse.ArgumentParser(description="ARC as an AIP 0.1 runtime (fixture profile).")
     sub = p.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("token").add_argument("path", type=Path)
+    c = sub.add_parser("client", help="issue, list, rotate and revoke client tokens").add_subparsers(dest="action", required=True)
+    issue = c.add_parser("issue")
+    issue.add_argument("--name", required=True)
+    issue.add_argument("--principal", choices=("human", "agent"), required=True)
+    issue.add_argument("--scope", action="append", required=True)
+    issue.add_argument("--ttl", default="30d", help="lifetime, e.g. 12h or 30d (at most 90d)")
+    issue.add_argument("--out", type=Path, required=True, help="new owner-only file for the token; it is never printed")
+    rotate = c.add_parser("rotate")
+    rotate.add_argument("id")
+    rotate.add_argument("--ttl", default="30d")
+    rotate.add_argument("--out", type=Path, required=True)
+    c.add_parser("revoke").add_argument("id")
+    c.add_parser("list")
+    for q in (issue, rotate, *[c.choices[n] for n in ("revoke", "list")]):
+        q.add_argument("--registry", type=Path, required=True)
     s = sub.add_parser("serve")
     s.add_argument("--db", type=Path, required=True)
-    s.add_argument("--client-token-file", type=Path, required=True)
-    s.add_argument("--operator-token-file", type=Path, required=True)
+    s.add_argument("--registry", type=Path, required=True)
     s.add_argument("--port", type=int, default=8771)
     a = p.parse_args(argv)
-    if a.cmd == "token":
-        new_token(a.path)
+    if a.cmd == "client":
+        try:
+            reg = Registry(a.registry, create=a.action == "issue")
+            try:
+                if a.action in ("issue", "rotate"):
+                    if a.out.exists():
+                        raise TokenError("the --out file already exists")
+                    cid, token = (reg.issue(a.name, a.scope, parse_ttl(a.ttl), a.principal) if a.action == "issue"
+                                  else reg.rotate(a.id, parse_ttl(a.ttl)))
+                    write_token_file(a.out, token)
+                    print(f"{cid} written to {a.out}")
+                elif a.action == "revoke":
+                    reg.revoke(a.id)
+                    print(f"{a.id} revoked")
+                else:
+                    print(json.dumps(reg.list(), indent=1))
+            finally:
+                reg.close()
+        except TokenError as e:
+            print(f"refused: {e}", file=sys.stderr)
+            return 2
         return 0
-    server, stop = start(a.db, read_token(a.client_token_file), read_token(a.operator_token_file), a.port)
+    server, stop = start(a.db, a.registry, a.port)
     print(f"ARC AIP runtime (fixture profile) on http://127.0.0.1:{server.server_address[1]}", flush=True)
     try:
         threading.Event().wait()
