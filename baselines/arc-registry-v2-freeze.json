@@ -1,7 +1,7 @@
 {
   "schema": "arc.freeze/v1",
   "captured_at": "2026-07-15T00:00:00Z",
-  "source": "/home/q/home-cloud/arc/spine/arc_cli/registry.json",
+  "source": "arc_cli/registry.json",
   "registry_schema": "arc.registry/v2",
   "command_count": 579,
   "maturity": {"operational": 484, "experimental": 50, "planned": 45},

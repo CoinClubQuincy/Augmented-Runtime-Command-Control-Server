@@ -9738,7 +9738,7 @@
       "domain": "security",
       "provider": "process",
       "argv": [
-        "/home/q/home-cloud/audit/audit-device.sh",
+        "{home}/home-cloud/audit/audit-device.sh",
         "/srv/home-cloud/audit/factory-device"
       ],
       "effect": "consequential",
@@ -9763,7 +9763,7 @@
       "domain": "security",
       "provider": "process",
       "argv": [
-        "/home/q/home-cloud/audit/run-full-audit.sh"
+        "{home}/home-cloud/audit/run-full-audit.sh"
       ],
       "effect": "consequential",
       "s_level": "S0",

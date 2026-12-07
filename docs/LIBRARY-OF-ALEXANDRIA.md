@@ -96,7 +96,7 @@ arc-index registry "security intake"
 arc-index library capability "offline"
 ```
 
-Runtime paths remain `/home/q/home-cloud/arc` for code and `/srv/home-cloud/arc` for mutable
+Runtime paths remain `~/home-cloud/arc` (the service account's home) for code and `/srv/home-cloud/arc` for mutable
 state. The content vault remains `/mnt/hdd/arc-library`; quarantine and vault mount controls
 must be provisioned by the host deployment layer before payload acquisition is enabled.
 
