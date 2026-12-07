@@ -22,6 +22,7 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
+from .privfile import read_private_bytes
 
 
 SCHEMA = "arc.registry/v3"
@@ -270,10 +271,10 @@ class LibraryStore:
         path = self.path.with_suffix(".signing-key")
         if self._keys is not None:
             return self._signing_key_from_service(path)
-        if path.exists():
+        if path.exists() or path.is_symlink():
             try:
-                return path.read_bytes()
-            except OSError as exc:
+                return read_private_bytes(path, 4096)
+            except (OSError, ValueError) as exc:
                 raise LibrarySigningKeyError(
                     f"Library signing key is unreadable: {path}; "
                     "refusing unsigned or fallback-signed writes"

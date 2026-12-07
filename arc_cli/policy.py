@@ -11,6 +11,7 @@ from typing import Any
 
 from .registry import Command, Registry
 from .state import StateStore
+from .privlog import append_jsonl
 
 
 EFFECT_ORDER = {"observe": 0, "record": 1, "mutate": 2, "consequential": 3, "destructive": 4}
@@ -76,12 +77,7 @@ def _record_delegation_use(actor: dict[str, Any], cmd: Command, deleg: dict[str,
            "delegation": deleg.get("id"), "scope": deleg.get("scope"), "granted_by": deleg.get("granted_by")}
     for target in (os.environ.get("ARC_CONFRONT_LOG", "/srv/home-cloud/arc/confrontations.jsonl").replace("confrontations", "authority-use"),
                    os.environ.get("ARC_CLI_EVENTS", "/srv/home-cloud/arc/cli-events.jsonl")):
-        try:
-            p = Path(target); p.parent.mkdir(parents=True, exist_ok=True)
-            with p.open("a", encoding="utf-8") as f:
-                f.write(json.dumps(rec, separators=(",", ":")) + "\n")
-        except OSError:
-            pass
+        append_jsonl(target, rec)
 
 
 def load_roster() -> dict[str, Any]:
@@ -116,16 +112,10 @@ def _confront(actor: dict[str, Any], cmd: Command, reason: str) -> None:
         "host": socket.gethostname(), "transport": "ssh" if ssh else "local",
         "source_ip": ssh[0] if ssh else "loopback/local",
     }
-    line = json.dumps(rec, separators=(",", ":")) + "\n"
     targets = (os.environ.get("ARC_CONFRONT_LOG", "/srv/home-cloud/arc/confrontations.jsonl"),
                os.environ.get("ARC_CLI_EVENTS", "/srv/home-cloud/arc/cli-events.jsonl"))
     for target in targets:
-        try:
-            p = Path(target); p.parent.mkdir(parents=True, exist_ok=True)
-            with p.open("a", encoding="utf-8") as f:
-                f.write(line)
-        except OSError:
-            pass
+        append_jsonl(target, rec)
 
 
 def enforce_governance(cmd: Command, actor: dict[str, Any]) -> None:

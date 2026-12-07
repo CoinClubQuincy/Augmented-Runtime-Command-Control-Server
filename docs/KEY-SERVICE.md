@@ -55,6 +55,12 @@ arc-keys audit --verify
 - `get` writes to `--to-fd N`, to `--to-file PATH` (created owner-only, never overwritten), or to stdout only when stdout is not a terminal.
 - `rotate` makes a new version current and keeps exactly one previous version (`get --previous`) so in-flight readers can finish. The version before that is destroyed.
 - `revoke` destroys every version. The name can be reused later at a higher version number.
+  With the systemd-creds, Keychain, DPAPI and Secret Service protectors the sealing key or item is
+  destroyed too. With the passphrase protector (and AWS KMS) the sealing key outlives the record,
+  so a copy of the vault taken before the revocation can still be opened by someone who also has
+  the passphrase: after revoking because of a suspected leak, also move to a new vault
+  with a new passphrase (initialize it and put each remaining value again) and treat old vault
+  backups as holding the old value.
 - `import NAME --from-file PATH --remove-source` moves an existing owner-only secret file into the service. The source is removed only after the imported value reads back.
 - `status` reports the protector, whether the hardware or key store is available, the number of secrets and whether the audit chain is intact.
 

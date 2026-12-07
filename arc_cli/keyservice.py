@@ -363,6 +363,24 @@ def _check_private_dir(path: Path) -> None:
         raise KeyServiceError(f"key vault must be owned by this account and mode 0700: {path}")
 
 
+def _tighten_dir(path: Path) -> None:
+    """Sets 0700 on a directory this account owns, refusing a symlink or another owner's folder.
+    The mode is changed through a descriptor opened without following links."""
+    info = os.lstat(path)
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+        raise KeyServiceError(f"key vault is not a directory: {path}")
+    if os.name != "posix":
+        return
+    if info.st_uid != os.getuid():
+        raise KeyServiceError(f"key vault must be owned by this account: {path}")
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0))
+    try:
+        os.fchmod(fd, 0o700)
+    finally:
+        os.close(fd)
+    _check_private_dir(path)
+
+
 def _read_private(path: Path, limit: int | None = 4 * MAX_VALUE) -> bytes:
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
     fd = os.open(path, flags)
@@ -396,6 +414,7 @@ class KeyService:
     def __init__(self, root: Path | None = None, protector: Protector | None = None):
         self.root = Path(root) if root else default_dir()
         _check_private_dir(self.root)
+        _check_private_dir(self.root / "secrets")
         self.config = json.loads(_read_private(self.root / VAULT_FILE))
         self.vault_id = self.config["vault_id"]
         self.protector = protector or PROTECTORS[self.config["protector"]](self.vault_id, self.config.get("params", {}))
@@ -426,9 +445,9 @@ class KeyService:
             params.update(Passphrase.initial_params())
         root.parent.mkdir(parents=True, exist_ok=True)
         root.mkdir(mode=0o700, exist_ok=True)
-        if os.name == "posix":
-            os.chmod(root, 0o700)
+        _tighten_dir(root)
         (root / "secrets").mkdir(mode=0o700, exist_ok=True)
+        _check_private_dir(root / "secrets")
         config = {"format": 1, "vault_id": uuid.uuid4().hex[:16], "protector": name, "params": params, "created": _now()}
         _write_private(root / VAULT_FILE, json.dumps(config, indent=2).encode())
         service = cls(root, _protector)

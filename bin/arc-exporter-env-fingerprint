@@ -3,19 +3,35 @@ set -eu
 
 # Root-only adapter: expose no exporter secrets, only the immutable facts Captain
 # needs to compare the live secret-bearing file with its approved baseline.
-source_file=/etc/bureauify/arc-exporter.env
-runtime_dir=/run/arc-integrity
+#
+# The digest is an HMAC under a root-only key kept beside the adapter's state, so
+# the world-readable fingerprint cannot be used to confirm a guessed secret value.
+# The key is created once; replacing it changes every fingerprint, so Captain must
+# take a new baseline afterwards.
+source_file=${ARC_EXPORTER_ENV:-/etc/bureauify/arc-exporter.env}
+runtime_dir=${ARC_INTEGRITY_RUNTIME:-/run/arc-integrity}
+key_file=${ARC_FINGERPRINT_KEY:-/var/lib/arc-integrity/fingerprint.key}
 target=$runtime_dir/exporter-env.fingerprint
 
+umask 077
 test -f "$source_file"
-digest=$(sha256sum "$source_file")
-digest=${digest%% *}
+if [ ! -s "$key_file" ]; then
+  mkdir -p "$(dirname "$key_file")"
+  head -c 32 /dev/urandom >"$key_file.new"
+  mv -f "$key_file.new" "$key_file"
+fi
+digest=$(python3 -I -c '
+import hashlib, hmac, sys
+key = open(sys.argv[1], "rb").read()
+with open(sys.argv[2], "rb") as f:
+    print(hmac.new(key, f.read(), hashlib.sha256).hexdigest())
+' "$key_file" "$source_file")
 tmp=$(mktemp "$runtime_dir/.exporter-env.fingerprint.XXXXXX")
 trap 'rm -f "$tmp"' EXIT HUP INT TERM
 {
-  printf 'schema=arc.secret-fingerprint/v1\n'
+  printf 'schema=arc.secret-fingerprint/v2\n'
   printf 'path=%s\n' "$source_file"
-  printf 'sha256=%s\n' "$digest"
+  printf 'hmac-sha256=%s\n' "$digest"
   stat --printf='mode=%a\nuid=%u\ngid=%g\nsize=%s\nmtime=%Y\n' "$source_file"
 } >"$tmp"
 chmod 0644 "$tmp"

@@ -338,3 +338,32 @@ class DPAPIProtectorTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(os.name == "posix", "POSIX ownership")
+class VaultDirectoryTests(unittest.TestCase):
+    """The vault and its secrets folder are never reached through a planted symlink."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.dir = Path(temp.name)
+
+    def test_init_refuses_a_symlinked_vault_without_changing_its_target(self):
+        target = self.dir / "elsewhere"
+        target.mkdir(mode=0o755)
+        link = self.dir / "vault"
+        link.symlink_to(target)
+        with self.assertRaises(keyservice.KeyServiceError):
+            keyservice.KeyService.init(link, "passphrase", _protector=MemoryProtector())
+        self.assertEqual(target.stat().st_mode & 0o777, 0o755)
+
+    def test_open_refuses_a_symlinked_secrets_folder(self):
+        root = self.dir / "vault"
+        keyservice.KeyService.init(root, "passphrase", _protector=MemoryProtector())
+        elsewhere = self.dir / "elsewhere"
+        elsewhere.mkdir(mode=0o700)
+        (root / "secrets").rmdir()
+        (root / "secrets").symlink_to(elsewhere)
+        with self.assertRaises(keyservice.KeyServiceError):
+            keyservice.KeyService(root, MemoryProtector())

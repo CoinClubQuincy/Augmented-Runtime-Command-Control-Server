@@ -11,6 +11,7 @@ from . import __version__
 from .redact import scrub_obj
 from .registry import Registry
 from .runtime import builtin, dispatch
+from .privfile import read_private_text
 
 
 def _human(result: dict[str, Any]) -> None:
@@ -143,10 +144,9 @@ def _read_session_file(raw_path: str) -> str:
     """Read an ARC session credential without accepting a world-readable file."""
     path = Path(raw_path).expanduser()
     try:
-        info = path.lstat()
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-            raise ValueError("session credential file must be an owner-only regular file")
-        token = path.read_text(encoding="utf-8").strip()
+        token = read_private_text(path, 8192).strip()
+    except ValueError as exc:
+        raise ValueError(f"session credential file must be an owner-only regular file ({exc})") from exc
     except OSError as exc:
         raise ValueError(f"cannot read session credential file: {exc}") from exc
     if not token:
