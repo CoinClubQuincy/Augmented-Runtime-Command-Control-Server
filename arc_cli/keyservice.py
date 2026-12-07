@@ -251,25 +251,32 @@ class Passphrase(Protector):
             raise KeyServiceError("passphrase must be at least 12 characters")
         return value
 
+    SCRYPT_N = 2 ** 17  # OWASP minimum for scrypt with r=8, p=1; vaults record the N they were made with
+
     @staticmethod
-    def _derive(passphrase: bytes, salt: bytes) -> bytes:
-        return hashlib.scrypt(passphrase, salt=salt, n=2 ** 15, r=8, p=1, maxmem=64 * 1024 * 1024, dklen=32)
+    def _derive(passphrase: bytes, salt: bytes, n: int) -> bytes:
+        return hashlib.scrypt(passphrase, salt=salt, n=n, r=8, p=1, maxmem=256 * 1024 * 1024, dklen=32)
 
     @classmethod
     def initial_params(cls) -> dict:
         from cryptography.hazmat.primitives.ciphers.aead import AESGCM
         salt = secrets.token_bytes(16)
         first = cls._read_passphrase("New ARC key-service passphrase: ")
-        key = cls._derive(first, salt)
+        if sys.stdin.isatty() and not os.environ.get("ARC_KEYS_PASSPHRASE_FD"):
+            if not secrets.compare_digest(first, cls._read_passphrase("Repeat the passphrase: ")):
+                raise KeyServiceError("passphrases did not match")
+        key = cls._derive(first, salt, cls.SCRYPT_N)
         nonce = secrets.token_bytes(12)
         check = AESGCM(key).encrypt(nonce, b"arc-keys-verifier", b"verifier")
-        return {"salt": base64.b64encode(salt).decode(), "verifier": base64.b64encode(nonce + check).decode()}
+        return {"salt": base64.b64encode(salt).decode(), "verifier": base64.b64encode(nonce + check).decode(),
+                "scrypt_n": cls.SCRYPT_N}
 
     def _key(self) -> bytes:
         from cryptography.hazmat.primitives.ciphers.aead import AESGCM
         if self.vault_id in self._cache:
             return self._cache[self.vault_id]
-        key = self._derive(self._read_passphrase("ARC key-service passphrase: "), base64.b64decode(self.params["salt"]))
+        key = self._derive(self._read_passphrase("ARC key-service passphrase: "), base64.b64decode(self.params["salt"]),
+                           int(self.params.get("scrypt_n", 2 ** 15)))
         raw = base64.b64decode(self.params["verifier"])
         try:
             AESGCM(key).decrypt(raw[:12], raw[12:], b"verifier")
@@ -510,6 +517,10 @@ class KeyService:
             return version
 
     def get(self, name: str, actor: str = "operator", previous: bool = False) -> bytes:
+        with self._locked():  # the audit append must not race another writer's chain link
+            return self._get(name, actor, previous)
+
+    def _get(self, name: str, actor: str, previous: bool) -> bytes:
         record = self._record(name)
         if not record or record.get("revoked"):
             self._audit(actor, "get", name, None, "refused-missing")
@@ -534,10 +545,10 @@ class KeyService:
             if not record or record.get("revoked"):
                 raise KeyServiceError(f"no secret named {name}")
             old = record.get("previous")
+            version = record["version"] + 1
+            blob = self._seal_version(name, version, value)  # seal first: a failure leaves both versions intact
             if old:
                 self.protector.destroy(self._ref(name, old["version"]), base64.b64decode(old["blob"]))
-            version = record["version"] + 1
-            blob = self._seal_version(name, version, value)
             record["previous"] = {"version": record["version"], "blob": record["blob"], "retired": _now()}
             record.update(version=version, blob=blob, rotated=_now(), protector=self.protector.name)
             _write_private(self._record_path(name), json.dumps(record, indent=2).encode())
@@ -560,7 +571,9 @@ class KeyService:
         try:
             return self.get(name, actor=actor)
         except KeyServiceError:
-            if self._record(name) and not self._record(name).get("revoked"):
+            if self._record(name):
+                # Present but unreadable, or revoked: never mint a replacement silently. A revoked
+                # key is replaced only by an explicit put from the operator.
                 raise
         self.put(name, secrets.token_bytes(size), purpose=purpose, actor=actor)
         return self.get(name, actor=actor)
@@ -581,7 +594,8 @@ def _actor() -> str:
 
 def _value_from_stdin(args) -> bytes:
     if getattr(args, "generate", None):
-        return secrets.token_bytes(args.generate)
+        # Printable (base64url) so the value can be used as a bearer token or typed into a client.
+        return secrets.token_urlsafe(args.generate).encode()
     if sys.stdin.isatty():
         value = getpass.getpass("Value (input hidden): ").encode()
     else:
@@ -603,7 +617,7 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("audit"); p.add_argument("--verify", action="store_true")
     for verb in ("put", "rotate"):
         p = sub.add_parser(verb); p.add_argument("name")
-        p.add_argument("--generate", type=int, metavar="BYTES", help="generate a random value of this many bytes")
+        p.add_argument("--generate", type=int, metavar="BYTES", help="generate this many random bytes, stored as printable base64url text")
         if verb == "put":
             p.add_argument("--purpose", default="")
     p = sub.add_parser("get"); p.add_argument("name"); p.add_argument("--previous", action="store_true")
@@ -635,7 +649,13 @@ def main(argv: list[str] | None = None) -> int:
         elif args.cmd == "rotate":
             print(f"{args.name} v{service.rotate(args.name, _value_from_stdin(args), _actor())}")
         elif args.cmd == "import":
-            value = _read_private(args.from_file).rstrip(b"\r\n") if args.from_file.suffix != ".signing-key" else _read_private(args.from_file)
+            value = _read_private(args.from_file)
+            if args.from_file.suffix != ".signing-key" and value.endswith(b"\n"):
+                try:  # a text token saved by an editor: drop its one trailing line ending
+                    value.decode("utf-8")
+                    value = value[:-2] if value.endswith(b"\r\n") else value[:-1]
+                except UnicodeDecodeError:
+                    pass  # binary key material is imported byte for byte
             version = service.put(args.name, value, args.purpose or f"imported from {args.from_file.name}", _actor())
             if args.remove_source:
                 if service.get(args.name, actor=_actor()) != value:
@@ -648,7 +668,9 @@ def main(argv: list[str] | None = None) -> int:
         elif args.cmd == "get":
             value = service.get(args.name, actor=_actor(), previous=args.previous)
             if args.to_fd is not None:
-                os.write(args.to_fd, value)
+                view = memoryview(value)
+                while view:
+                    view = view[os.write(args.to_fd, view):]
             elif args.to_file:
                 flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
                 with os.fdopen(os.open(args.to_file, flags, 0o600), "wb") as handle:

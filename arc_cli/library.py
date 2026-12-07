@@ -294,7 +294,8 @@ class LibraryStore:
         from .keyservice import KeyServiceError
         name = "library-signing-key"
         try:
-            if not any(item["name"] == name and not item.get("revoked") for item in self._keys.list()) and legacy.exists():
+            if not any(item["name"] == name for item in self._keys.list()) and legacy.exists():
+                # Only when the service has never held this key: a revoked key must not come back.
                 # Existing signatures were made with the file key: carry it into the service once.
                 # The file is left for the operator to remove after checking the import.
                 self._keys.put(name, legacy.read_bytes(), purpose=f"ARC Library signatures (imported from {legacy.name})",

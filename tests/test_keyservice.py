@@ -174,6 +174,42 @@ class KeyServiceTests(unittest.TestCase):
             os.close(read)
 
 
+class KeyServiceReviewFixTests(KeyServiceTests):
+    """Regressions for the 2026-12-06 runtime review of the key service."""
+
+    def test_revoked_key_is_never_recreated_implicitly(self):
+        self.svc.get_or_create("k", "purpose")
+        self.svc.revoke("k")
+        with self.assertRaises(KeyServiceError):
+            self.svc.get_or_create("k", "purpose")
+
+    def test_rotation_keeps_both_versions_when_sealing_fails(self):
+        self.svc.put("t", b"one")
+        self.svc.rotate("t", b"two")
+        real = self.protector.seal
+        self.protector.seal = lambda ref, value: (_ for _ in ()).throw(KeyServiceError("sealing failed"))
+        with self.assertRaises(KeyServiceError):
+            self.svc.rotate("t", b"three")
+        self.protector.seal = real
+        self.assertEqual(b"two", self.svc.get("t"))
+        self.assertEqual(b"one", self.svc.get("t", previous=True))
+
+    def test_concurrent_reads_keep_the_audit_chain_intact(self):
+        import threading
+        self.svc.put("t", b"value")
+        threads = [threading.Thread(target=lambda: [self.reopen().get("t") for _ in range(20)]) for _ in range(4)]
+        for th in threads: th.start()
+        for th in threads: th.join()
+        self.assertEqual((True, 82), self.svc.verify_audit()[:1] + (len(self.svc.audit_entries()),))
+
+    def test_generated_values_are_printable_tokens(self):
+        from arc_cli.keyservice import _value_from_stdin
+        value = _value_from_stdin(type("A", (), {"generate": 32})())
+        self.assertGreaterEqual(len(value), 43)
+        value.decode("ascii")
+        self.assertRegex(value.decode(), r"^[A-Za-z0-9_-]+$")
+
+
 class LibraryKeyServiceTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -190,6 +226,13 @@ class LibraryKeyServiceTests(unittest.TestCase):
         reopened = LibraryStore(str(self.db), keys=self.keys)
         self.addCleanup(reopened.close)
         self.assertEqual(store._key, reopened._key)
+
+    def test_revoked_library_key_does_not_return_from_the_legacy_file(self):
+        LibraryStore(str(self.db)).close()  # leaves the legacy file key
+        LibraryStore(str(self.db), keys=self.keys).close()  # imports it
+        self.keys.revoke("library-signing-key")
+        with self.assertRaises(LibrarySigningKeyError):
+            LibraryStore(str(self.db), keys=self.keys)
 
     def test_existing_file_key_is_carried_into_the_service(self):
         LibraryStore(str(self.db)).close()
