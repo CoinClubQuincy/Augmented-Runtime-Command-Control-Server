@@ -468,7 +468,7 @@ An evaluator should be able to use an LLM to explain the architecture without co
 
 ## Desktop and AI connections
 
-ARC Desktop is intended to become the accessible entry point for people unfamiliar with terminals. The reference preview uses Python/Tkinter and a separate, authenticated fixture gateway. Its proposed production shell remains Tauri with a chat-first interface, objective list, graph canvas, capability catalog, knowledge and activity surfaces.
+ARC Desktop is intended to become the accessible entry point for people unfamiliar with terminals. Its AIP client, `python -m arc_cli.arc_desktop`, works with any AIP runtime and holds no runtime state of its own (docs/ARC-DESKTOP.md). The reference preview uses Python/Tkinter and a separate, authenticated fixture gateway. Its proposed production shell remains Tauri with a chat-first interface, objective list, graph canvas, capability catalog, knowledge and activity surfaces.
 
 ```bash
 python -m arc_cli.portfolio_desktop
