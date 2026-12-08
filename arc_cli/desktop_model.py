@@ -231,19 +231,24 @@ ENVELOPE_VERSION = "aip-decision/1"
 
 
 def helper_request(origin: str, objective_id: str, approval_id: str, decision: str,
-                   subject_canonical: str, request_hash: str, challenge: str) -> dict | None:
+                   subject_canonical: str, request_hash: str, challenge: str, principal_id: str,
+                   reason: str | None = None) -> dict | None:
     """The one request Desktop writes to the authorization helper, or None if Desktop must not ask.
 
     Draft (docs/proposals/ARC-DESKTOP-AUTHORIZATION-HELPER.md). The helper repeats every check
     itself; this only keeps Desktop from asking for something the helper or runtime would refuse.
     """
+    import hashlib
     if decision not in DECISIONS or not isinstance(challenge, str) or not challenge:
+        return None
+    if not isinstance(principal_id, str) or not principal_id:
         return None
     if verified_subject(request_hash, subject_canonical) is None:
         return None
     return {"origin": check_origin(origin), "objective_id": objective_id, "approval_id": approval_id,
             "decision": decision, "subject_canonical": subject_canonical, "request_hash": request_hash,
-            "challenge": challenge}
+            "plan_sha256": request_hash, "principal_id": principal_id, "challenge": challenge,
+            "reason_sha256": None if reason is None else "sha256:" + hashlib.sha256(reason.encode("utf-8")).hexdigest()}
 
 
 def checked_envelope(request: dict, envelope_canonical: str) -> dict | None:
@@ -261,9 +266,12 @@ def checked_envelope(request: dict, envelope_canonical: str) -> dict | None:
         return None
     if not isinstance(env, dict) or env.get("v") != ENVELOPE_VERSION:
         return None
-    for k in ("origin", "objective_id", "approval_id", "decision", "request_hash", "challenge"):
+    for k in ("origin", "objective_id", "approval_id", "decision", "request_hash", "plan_sha256",
+              "principal_id", "challenge", "reason_sha256"):
         if env.get(k) != request[k]:
             return None
+    if env["plan_sha256"] != env["request_hash"]:
+        return None
     if not isinstance(env.get("key_id"), str) or not env["key_id"].startswith("sha256:"):
         return None
     return env

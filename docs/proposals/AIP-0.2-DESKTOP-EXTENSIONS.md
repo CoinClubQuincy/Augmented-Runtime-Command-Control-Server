@@ -107,7 +107,9 @@ A runtime may require that every approval decision is signed by a device key enr
 
 - The approval blocker carries `decision_challenge`: single-use, bound to the approval, expiring within 120 seconds.
 - The decide request carries `envelope_canonical` (a string, never re-encoded), `signature` (base64 DER, ECDSA P-256 over SHA-256) and `key_id`.
-- The runtime checks the key in its ledger, the signature over the envelope bytes, every envelope field against the request and the pending approval, and the challenge, which it consumes on first use.
+- The envelope carries `plan_sha256` (equal to `request_hash`), `principal_id`, `signed_at` (within 120 seconds of the runtime's clock) and, when a reason is sent, `reason_sha256`.
+- The runtime checks the key in its ledger, the signature over the envelope bytes, every envelope field against the request and the pending approval, and the challenge, which it consumes on first use. The challenge lives in the runtime's existing approval record.
+- This covers approvals of objective plans only. Declaring `approvals.signed` is the owner's decision.
 - A runtime that declares `approvals.signed` refuses a bearer-only decision with `403 signature_required`.
 
 ## 6. Manifest
@@ -127,3 +129,4 @@ New `features` values: `session`, `conversations`, `workers`, `approvals.signed`
 - Retention periods for conversation stores. The owner has ruled that history is kept by default with explicit retention, archive, export and delete controls (section 2); the periods themselves are the owner's.
 - Credential enrollment: for decisions, the device generates a key and the ledger records only its public part (section 5). Whether session bearers also move to device-generated secrets is open.
 - Section 4 is agreed with the runtime owner as `subject_canonical`.
+- Section 5 is agreed with the runtime owner. The ledger record kind, the switch to `approvals.signed` and the move to 0.2 are the owner's.
