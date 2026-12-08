@@ -308,6 +308,34 @@ class ViewModelRules(unittest.TestCase):
         self.assertIsNone(desktop_model.verified_subject(good, {"steps": []}))
         self.assertEqual(reencoded, plan)  # Python keeps 1.0; a JS client would write 1, which is why bytes are hashed
 
+    def test_helper_is_asked_only_about_a_verified_subject(self):
+        plan = '{"steps":[{"id":"publish"}],"title":"Write report.md"}'
+        h = "sha256:" + hashlib.sha256(plan.encode()).hexdigest()
+        args = ("http://127.0.0.1:8770", "ob-1", "ap-1")
+        req = desktop_model.helper_request(*args, "approve", plan, h, "ch-1")
+        self.assertEqual(req["request_hash"], h)
+        self.assertIsNone(desktop_model.helper_request(*args, "approve", plan + " ", h, "ch-1"))
+        self.assertIsNone(desktop_model.helper_request(*args, "approve-all", plan, h, "ch-1"))
+        self.assertIsNone(desktop_model.helper_request(*args, "approve", plan, h, ""))
+        with self.assertRaises(RuntimeError):  # AIPError: plain HTTP to a non-loopback host
+            desktop_model.helper_request("http://evil.example:80", "ob-1", "ap-1", "approve", plan, h, "ch-1")
+
+    def test_envelope_is_forwarded_only_if_it_states_what_was_asked(self):
+        plan = '{"title":"x"}'
+        h = "sha256:" + hashlib.sha256(plan.encode()).hexdigest()
+        req = desktop_model.helper_request("http://127.0.0.1:8770", "ob-1", "ap-1", "deny", plan, h, "ch-1")
+        env = {"v": "aip-decision/1", "origin": req["origin"], "objective_id": "ob-1", "approval_id": "ap-1",
+               "decision": "deny", "request_hash": h, "challenge": "ch-1", "signed_at": "2026-12-08T07:00:00Z",
+               "key_id": "sha256:" + "a" * 64}
+        ok = json.dumps(env, sort_keys=True, separators=(",", ":"))
+        self.assertEqual(desktop_model.checked_envelope(req, ok)["decision"], "deny")
+        for k, v in (("decision", "approve"), ("approval_id", "ap-2"), ("challenge", "ch-0"),
+                     ("request_hash", "sha256:" + "0" * 64), ("origin", "http://127.0.0.1:9999"),
+                     ("v", "aip-decision/0"), ("key_id", "a" * 64)):
+            self.assertIsNone(desktop_model.checked_envelope(req, json.dumps(dict(env, **{k: v}))), k)
+        self.assertIsNone(desktop_model.checked_envelope(req, "not json"))
+        self.assertIsNone(desktop_model.checked_envelope(req, env))
+
     def test_unknown_outcome_is_never_shown_as_failure(self):
         obj = json.loads((VALID / "objective.awaiting-approval.json").read_text())
         row = desktop_model.objective_row(dict(obj, state="outcome_unknown", blockers=[]))

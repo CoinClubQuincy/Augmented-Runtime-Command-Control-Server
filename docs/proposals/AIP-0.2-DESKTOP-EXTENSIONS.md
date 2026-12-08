@@ -61,7 +61,16 @@ Rules:
 - **C5 An approval is never a turn.** Decisions go through `approvals` with the exact hash; a runtime refuses a conversational "approve".
 - **C6 Same failure rules.** Size limits, error codes and idempotent `client_request_id` behave as they do for objectives.
 
-Scopes: `conversations:read` and `conversations:write`. `approvals:decide` stays separate and is never needed to converse.
+- **C7 No secrets in transcripts.** The runtime refuses a turn that carries a credential (a bearer, key or password pattern, checked by the runtime's secret detector) and records the refusal without the text. Clients check the same before sending, but the runtime's check is the one that counts. Tool output that a planner sees is not copied into turns unless it passed the same check.
+
+History is kept by default. Each conversation has controls, all done by the runtime and all recorded as events:
+
+- `GET {conversations}/{id}/export` returns the turns as a single JSON document with a sha256 over its canonical bytes.
+- `POST {conversations}/{id}/archive` moves it out of the active list. It stays readable and can be restored.
+- `DELETE {conversations}/{id}` deletes its turns. The runtime keeps a tombstone (id, title digest, turn count, who deleted it, when). An objective that names it in `origin` keeps its own record.
+- `GET {retention}` states the runtime's policy: how long active and archived conversations are kept, and the store's size. Changing the policy is an owner action outside AIP.
+
+Scopes: `conversations:read` and `conversations:write`. Delete needs `conversations:delete`, which a session credential does not hold by default. `approvals:decide` stays separate and is never needed to converse.
 
 ## 3. `workers`: read-only visibility
 
@@ -92,12 +101,29 @@ The subject is a string, not an object, so the client never re-canonicalizes it.
 
 A runtime whose approvals bind a plan hash sets `subject_canonical` to that plan, in the form it hashed.
 
-## 5. Manifest
+## 5. Signed decisions
 
-New `features` values: `session`, `conversations`, `workers`. New `endpoints` keys of the same names.
+A runtime may require that every approval decision is signed by a device key enrolled in its credential ledger (see `ARC-DESKTOP-AUTHORIZATION-HELPER.md`).
+
+- The approval blocker carries `decision_challenge`: single-use, bound to the approval, expiring within 120 seconds.
+- The decide request carries `envelope_canonical` (a string, never re-encoded), `signature` (base64 DER, ECDSA P-256 over SHA-256) and `key_id`.
+- The runtime checks the key in its ledger, the signature over the envelope bytes, every envelope field against the request and the pending approval, and the challenge, which it consumes on first use.
+- A runtime that declares `approvals.signed` refuses a bearer-only decision with `403 signature_required`.
+
+## 6. Manifest
+
+New `features` values: `session`, `conversations`, `workers`, `approvals.signed`. New `endpoints` keys: `session`, `conversations`, `workers`, `retention`.
+
+## 7. Moving to 0.2
+
+- **Version.** The manifest declares `aip: "0.2"`. Endpoints move to `/aip/v0.2`. A 0.2 runtime may also serve `/aip/v0.1` unchanged for older clients.
+- **Backward compatibility.** Every 0.1 document stays valid in 0.2, and every 0.2 addition is optional except where a runtime declares a feature. A 0.1 client against a 0.2 runtime sees only 0.1 behaviour. A runtime that declares `approvals.signed` gives 0.1 clients no way to decide. That is a refusal, not a fallback.
+- **Exact plan serialization.** Section 4. The hash is over bytes the runtime sends; nobody re-canonicalizes.
+- **Authorization boundaries.** Each endpoint names its scope. No scope grants another. `approvals:decide` is human-only, never combined with `objectives:write`, never needed to converse, and under `approvals.signed` not sufficient without a signature.
+- **Conformance.** The suite has two halves. Runtime conformance: fixtures and schemas in `interop/aip` and a runner any runtime can be pointed at. Client conformance: a hostile runtime that serves malformed documents, gaps, oversized replies, other-origin links, tampered artifacts and subjects that do not hash, which a client must refuse.
 
 ## Open
 
-- Retention for conversation stores, before heavy client use. This is the owner's ruling.
-- Credential enrollment by digest: the device generates the secret and the runtime's issuer records only its digest. This waits on a founder decision.
+- Retention periods for conversation stores. The owner has ruled that history is kept by default with explicit retention, archive, export and delete controls (section 2); the periods themselves are the owner's.
+- Credential enrollment: for decisions, the device generates a key and the ledger records only its public part (section 5). Whether session bearers also move to device-generated secrets is open.
 - Section 4 is agreed with the runtime owner as `subject_canonical`.

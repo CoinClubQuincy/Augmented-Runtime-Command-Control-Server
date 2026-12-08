@@ -224,3 +224,46 @@ def verified_subject(request_hash: str, subject_canonical: str):
         return json.loads(subject_canonical)
     except ValueError:
         return None
+
+
+DECISIONS = ("approve", "deny")
+ENVELOPE_VERSION = "aip-decision/1"
+
+
+def helper_request(origin: str, objective_id: str, approval_id: str, decision: str,
+                   subject_canonical: str, request_hash: str, challenge: str) -> dict | None:
+    """The one request Desktop writes to the authorization helper, or None if Desktop must not ask.
+
+    Draft (docs/proposals/ARC-DESKTOP-AUTHORIZATION-HELPER.md). The helper repeats every check
+    itself; this only keeps Desktop from asking for something the helper or runtime would refuse.
+    """
+    if decision not in DECISIONS or not isinstance(challenge, str) or not challenge:
+        return None
+    if verified_subject(request_hash, subject_canonical) is None:
+        return None
+    return {"origin": check_origin(origin), "objective_id": objective_id, "approval_id": approval_id,
+            "decision": decision, "subject_canonical": subject_canonical, "request_hash": request_hash,
+            "challenge": challenge}
+
+
+def checked_envelope(request: dict, envelope_canonical: str) -> dict | None:
+    """The helper's signed envelope, parsed, if it states exactly what was asked; else None.
+
+    The runtime's check is authoritative. Desktop refuses to forward an envelope that would bind a
+    different runtime, objective, approval, decision, hash or challenge than the person was asked about.
+    """
+    import json
+    if not isinstance(envelope_canonical, str):
+        return None
+    try:
+        env = json.loads(envelope_canonical)
+    except ValueError:
+        return None
+    if not isinstance(env, dict) or env.get("v") != ENVELOPE_VERSION:
+        return None
+    for k in ("origin", "objective_id", "approval_id", "decision", "request_hash", "challenge"):
+        if env.get(k) != request[k]:
+            return None
+    if not isinstance(env.get("key_id"), str) or not env["key_id"].startswith("sha256:"):
+        return None
+    return env
