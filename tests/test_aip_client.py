@@ -298,6 +298,16 @@ class ViewModelRules(unittest.TestCase):
         lines, warnings = desktop_model.credential_summary(None, time.time())
         self.assertIn("does not describe", lines[0])
 
+    def test_approval_subject_is_verified_over_the_bytes_as_sent(self):
+        plan = '{"steps":[{"id":"publish","n":1.0}],"title":"Write report.md"}'  # 1.0 kept as sent
+        good = "sha256:" + hashlib.sha256(plan.encode()).hexdigest()
+        self.assertEqual(desktop_model.verified_subject(good, plan)["title"], "Write report.md")
+        reencoded = json.dumps(json.loads(plan), sort_keys=True, separators=(",", ":"))
+        self.assertIsNone(desktop_model.verified_subject(good, plan.replace("report", "secrets")))
+        self.assertIsNone(desktop_model.verified_subject("sha256:" + "0" * 64, plan))
+        self.assertIsNone(desktop_model.verified_subject(good, {"steps": []}))
+        self.assertEqual(reencoded, plan)  # Python keeps 1.0; a JS client would write 1, which is why bytes are hashed
+
     def test_unknown_outcome_is_never_shown_as_failure(self):
         obj = json.loads((VALID / "objective.awaiting-approval.json").read_text())
         row = desktop_model.objective_row(dict(obj, state="outcome_unknown", blockers=[]))

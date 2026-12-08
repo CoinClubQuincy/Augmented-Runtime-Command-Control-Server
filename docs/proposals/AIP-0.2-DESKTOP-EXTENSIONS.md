@@ -80,12 +80,17 @@ Scopes: `conversations:read` and `conversations:write`. `approvals:decide` stays
 
 AIP 0.1 gives `action.request_hash` but not the document it hashes. A client can show the plan and the hash side by side, but it cannot prove the plan it shows is the one the hash binds.
 
-Proposal: an approval action may carry `subject`, which is the exact JSON the runtime hashed. The rule is `request_hash == sha256(canonical(subject))`. A client then:
-- recomputes the hash;
-- refuses to offer a decision when the recomputed hash differs;
-- shows `subject` as the thing being approved.
+Proposal: an approval action may carry `subject_canonical`, a JSON **string** holding the exact canonical bytes the runtime hashed (section 11 canonical JSON, UTF-8). The rule is `request_hash == "sha256:" + hex(sha256(utf8(subject_canonical)))`.
 
-A runtime whose approvals bind a plan hash sets `subject` to that plan.
+A client:
+1. hashes the string's UTF-8 bytes as received;
+2. refuses to offer a decision when that hash differs from `request_hash`;
+3. only then parses the string and shows it as the thing being approved;
+4. sends back exactly that `request_hash`.
+
+The subject is a string, not an object, so the client never re-canonicalizes it. Canonical JSON differs between languages in number formatting (`1.0` and `1`, `1e21` and `1e+21`) and in key order for keys outside the Basic Multilingual Plane, so re-encoding could make an honest subject fail verification.
+
+A runtime whose approvals bind a plan hash sets `subject_canonical` to that plan, in the form it hashed.
 
 ## 5. Manifest
 
@@ -95,4 +100,4 @@ New `features` values: `session`, `conversations`, `workers`. New `endpoints` ke
 
 - Retention for conversation stores, before heavy client use. This is the owner's ruling.
 - Credential enrollment by digest: the device generates the secret and the runtime's issuer records only its digest. This waits on a founder decision.
-- Whether `subject` (section 4) is acceptable to the runtime owner.
+- Section 4 is agreed with the runtime owner as `subject_canonical`.

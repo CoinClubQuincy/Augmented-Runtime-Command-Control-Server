@@ -203,3 +203,24 @@ def credential_summary(session: dict | None, now: float) -> tuple[list[str], lis
     if not session["principal"].startswith("human"):
         warnings.append(f"This credential's principal is {session['principal']}, not a human.")
     return lines, warnings
+
+
+def verified_subject(request_hash: str, subject_canonical: str):
+    """The parsed approval subject if its exact bytes hash to ``request_hash``, else None.
+
+    Draft extension (docs/proposals/AIP-0.2-DESKTOP-EXTENSIONS.md §4). The bytes are hashed as
+    received and never re-encoded, so language differences in canonical JSON cannot matter. A
+    decision is offered only for a subject that verifies.
+    """
+    import hashlib
+    import hmac
+    import json
+    if not isinstance(subject_canonical, str):
+        return None
+    digest = "sha256:" + hashlib.sha256(subject_canonical.encode("utf-8")).hexdigest()
+    if not hmac.compare_digest(digest, request_hash):
+        return None
+    try:
+        return json.loads(subject_canonical)
+    except ValueError:
+        return None
