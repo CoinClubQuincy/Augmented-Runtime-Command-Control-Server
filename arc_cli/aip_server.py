@@ -46,6 +46,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "interop" / "aip" /
 from aip_validate import validate  # noqa: E402
 
 BASE = "/aip/v0.1"
+SESSION = f"{BASE}/session"
 MAX_BODY = 65536
 VERSION = "0.1.0"
 OBJ = re.compile(rf"^{BASE}/objectives/(ob-[0-9a-f]{{32}})(?:/(events|artifacts|evidence|cancel)(?:/(result))?|/approvals/(ap-[0-9a-f]{{8}}))?$")
@@ -364,6 +365,12 @@ class Handler(BaseHTTPRequestHandler):
         try:
             client = self.client()
             store = AIPStore(self.server.db_path)
+            if not write and url.path == SESSION:
+                # Draft extension (docs/proposals/AIP-0.2-DESKTOP-EXTENSIONS.md §1): the calling
+                # credential as the runtime sees it. Never the token or its digest. Not declared in
+                # the 0.1 manifest, whose feature list is closed; clients probe for it.
+                return self.reply(200, {"client_id": client.id, "name": client.name, "principal": client.principal,
+                                        "scopes": sorted(client.scopes), "expires_at": iso(client.expires)})
             if not write and url.path == f"{BASE}/capabilities":
                 return self.reply(200, {"capabilities": capabilities(), "next": None})
             if url.path == f"{BASE}/objectives":

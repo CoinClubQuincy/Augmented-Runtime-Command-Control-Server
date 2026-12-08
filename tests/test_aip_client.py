@@ -35,7 +35,7 @@ class AgainstARCRuntime(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         db, registry = Path(self.tmp.name) / "aip.db", Path(self.tmp.name) / "clients.db"
         reg = Registry(registry, create=True)
-        _, self.writer_token = reg.issue("desktop session", ["objectives:read-all", "objectives:write"], 3600, "human")
+        _, self.writer_token = reg.issue("desktop session", ["objectives:read-all", "objectives:write"], 30 * 86400, "human")
         _, self.decide_token = reg.issue("desktop approvals", ["objectives:read-all", "approvals:decide"], 3600, "human")
         _, self.other_token = reg.issue("someone else", ["objectives:read", "objectives:write"], 3600, "agent")
         reg.close()
@@ -63,11 +63,27 @@ class AgainstARCRuntime(unittest.TestCase):
         self.assertIn("loopback", health.transport)
         self.assertEqual(health.capabilities_by_effect, (("record", len(caps)),))
 
+    def test_session_describes_the_credential_and_never_the_secret(self):
+        me = self.session.session()
+        self.assertEqual((me["name"], me["principal"]), ("desktop session", "human"))
+        self.assertEqual(me["scopes"], ["objectives:read-all", "objectives:write"])
+        text = json.dumps(me)
+        secret = self.writer_token.split(".")[-1]
+        self.assertNotIn(secret, text)
+        self.assertNotIn(hashlib.sha256(secret.encode()).hexdigest(), text)
+        lines, warnings = desktop_model.credential_summary(me, time.time())
+        self.assertEqual(warnings, [])
+        self.assertTrue(any("Expires" in line for line in lines))
+        _, warnings = desktop_model.credential_summary(self.approver.session(), time.time())
+        self.assertTrue(any("can decide approvals" in w for w in warnings))
+
     def test_objective_lifecycle_is_read_and_decided_only_through_aip(self):
         obj = self.session.submit(fixture_objective())
         waiting = self.settle(obj["id"], {"awaiting_approval"})
         [req] = desktop_model.approval_requests(waiting)
         self.assertEqual(req.effect, "record")
+        self.assertIn("revision 1", req.plan)
+        self.assertTrue(any(line.startswith("execute:") for line in req.plan))
         self.assertTrue(any("exact request hash" in line for line in req.lines()))
         row = desktop_model.objective_row(waiting)
         self.assertTrue(row.needs_you)
@@ -235,6 +251,13 @@ class AgainstHostileRuntime(unittest.TestCase):
         self.serve("/aip/v0.1/objectives/ob-1/events", {"events": [ev(1, "ob-2")], "next": "1"})
         self.protocol_error(self.client.events, "ob-1")
 
+    def test_session_is_optional_and_checked(self):
+        self.serve("/.well-known/aip.json", manifest())
+        self.assertIsNone(self.client.session())  # 404: the runtime does not offer it
+        self.serve("/aip/v0.1/session", {"client_id": "x", "name": "x", "principal": "human", "scopes": ["a"],
+                                         "expires_at": "2027-01-01T00:00:00Z", "token": "leaked"})
+        self.protocol_error(self.client.session)
+
     def test_oversized_reply_is_refused(self):
         self.serve("/.well-known/aip.json", manifest())
         self.serve("/aip/v0.1/objectives", b"{" + b" " * (9 * 1024 * 1024) + b"}")
@@ -266,6 +289,14 @@ class ViewModelRules(unittest.TestCase):
         text = "\n".join(req.lines())
         for part in ("files.write", "Write report.md", obj["blockers"][0]["action"]["request_hash"], obj["acceptance_digest"]):
             self.assertIn(part, text)
+
+    def test_credential_warnings(self):
+        soon = {"client_id": "c", "name": "n", "principal": "agent", "scopes": ["objectives:read"],
+                "expires_at": "2026-12-08T00:00:00Z"}
+        _, warnings = desktop_model.credential_summary(soon, time.mktime((2026, 12, 7, 0, 0, 0, 0, 0, 0)))
+        self.assertEqual(len(warnings), 2)
+        lines, warnings = desktop_model.credential_summary(None, time.time())
+        self.assertIn("does not describe", lines[0])
 
     def test_unknown_outcome_is_never_shown_as_failure(self):
         obj = json.loads((VALID / "objective.awaiting-approval.json").read_text())

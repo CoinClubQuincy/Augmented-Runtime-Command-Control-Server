@@ -102,6 +102,7 @@ class ApprovalRequest:
     request_hash: str
     acceptance_digest: str
     evidence_so_far: tuple
+    plan: tuple = ()  # the plan the runtime reported with this request, one line per step
 
     def lines(self) -> list[str]:
         return [
@@ -113,6 +114,8 @@ class ApprovalRequest:
             f"Request hash: {self.request_hash}",
             f"Acceptance digest: {self.acceptance_digest}",
             "Evidence so far: " + (", ".join(self.evidence_so_far) if self.evidence_so_far else "none"),
+            *(["Plan as reported:"] + [f"  {line}" for line in self.plan] if self.plan else ["Plan: the runtime reported none"]),
+            "This runtime does not show what the request hash covers, so Desktop cannot check that the plan above is what it binds.",
             "This decision applies only to this exact request hash. A changed action needs a new decision.",
         ]
 
@@ -121,6 +124,11 @@ def approval_requests(obj: dict, evidence: list[dict] = ()) -> list[ApprovalRequ
     if obj["state"] != "awaiting_approval":
         return []
     seen = tuple(f"{e['acceptance_id']}={e['result']}" for e in evidence)
+    plan = obj.get("plan")
+    steps = tuple(f"{s['id']}: {s['title']} [{s['state']}]" + (f" via {s['capability']}" if s.get("capability") else "")
+                  for s in (plan or {}).get("steps", []))
+    if plan:
+        steps = (f"revision {plan['revision']}",) + steps
     out = []
     for b in obj.get("blockers") or []:
         if b["kind"] != "approval" or "action" not in b or "approval_id" not in b:
@@ -128,7 +136,7 @@ def approval_requests(obj: dict, evidence: list[dict] = ()) -> list[ApprovalRequ
         a = b["action"]
         out.append(ApprovalRequest(obj["id"], obj["title"], b["approval_id"], a["capability"], a["effect"],
                                    EFFECT_NOTES.get(a["effect"], "unknown effect"), a["summary"], b.get("detail", ""),
-                                   a["request_hash"], obj["acceptance_digest"], seen))
+                                   a["request_hash"], obj["acceptance_digest"], seen, steps))
     return out
 
 
@@ -174,3 +182,24 @@ def runtime_health(base: str, manifest: dict, capabilities: list[dict]) -> Runti
                          tuple((e, counts[e]) for e in EFFECT_ORDER if e in counts),
                          tuple(c["id"] for c in capabilities if c["availability"] != "available"),
                          tuple(warnings))
+
+
+def credential_summary(session: dict | None, now: float) -> tuple[list[str], list[str]]:
+    """Lines describing the calling credential, and warnings about it."""
+    if session is None:
+        return ["This runtime does not describe credentials (no session extension)."], []
+    from datetime import datetime
+    expires = datetime.fromisoformat(session["expires_at"].replace("Z", "+00:00")).timestamp()
+    days = (expires - now) / 86400
+    lines = [f"Credential: {session['name']} ({session['client_id']})", f"Principal: {session['principal']}",
+             f"Scopes: {', '.join(session['scopes'])}", f"Expires: {session['expires_at']} ({max(days, 0):.1f} days)"]
+    warnings = []
+    scopes = set(session["scopes"])
+    if days < 7:
+        warnings.append("The session credential expires within a week; ask for a new one.")
+    if "approvals:decide" in scopes:
+        warnings.append("The session credential can decide approvals. Desktop keeps decisions on a separate credential; "
+                        "ask for a session credential without approvals:decide.")
+    if not session["principal"].startswith("human"):
+        warnings.append(f"This credential's principal is {session['principal']}, not a human.")
+    return lines, warnings

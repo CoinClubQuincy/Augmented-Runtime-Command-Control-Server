@@ -14,7 +14,7 @@ Desktop needs Python 3.10+ with Tk.
 
 ## Connecting
 
-1. On the runtime host, issue Desktop a session credential:
+1. Get a session credential from the runtime's own credential system. Desktop has none of its own. For ARC's fixture runtime:
 
    ```bash
    python -m arc_cli.aip_server client issue --registry clients.db --name "ARC Desktop" \
@@ -38,6 +38,7 @@ Revoking the token on the runtime (`client revoke`) cuts Desktop off on its next
 | Graph: plan steps and their states, acceptance criteria and their verdicts. | the objective's `plan` plus evidence |
 | Approval: the exact action, capability, effect, summary, request hash, acceptance digest and evidence so far. | `blockers` of kind `approval` |
 | Runtime: address, transport, profile, features, capabilities by effect, warnings, and which credentials this machine holds. | manifest, `GET capabilities` |
+| Credential: the session credential's principal, scopes and expiry, with a warning when it expires within a week or could approve. | draft `session` extension, where the runtime offers it |
 
 ## What Desktop distrusts
 
@@ -54,7 +55,7 @@ Desktop holds two kinds of credential for each runtime, in separate vault entrie
 - `session` reads objectives and submits or cancels them.
 - `decide` decides approvals. The credential that asks for work never approves it, and the runtime issues `approvals:decide` only to a human principal.
 
-**Approvals are shown, not yet sent.** The approval panel displays each request in full. Sending a decision waits for the human-approval flow, which adds deliberate interaction and a credential that no background process can use.
+**Approvals are shown, not yet sent.** The approval panel displays each request in full, including the plan the runtime reported. It also says whether Desktop can prove that the request hash covers that plan; under AIP 0.1 it cannot (see the proposal's "approval subject"). Sending a decision waits for the human-approval flow, which adds deliberate interaction and a credential that no background process can use.
 
 ## Not yet in Desktop
 

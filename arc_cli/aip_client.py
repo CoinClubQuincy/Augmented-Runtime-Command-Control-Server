@@ -172,6 +172,25 @@ class AIPClient:
         out = self._json("GET", self._endpoint("capabilities"))
         return [self._valid("capability", c, "capabilities") for c in _list(out, "capabilities")]
 
+    def session(self) -> dict | None:
+        """The calling credential as the runtime sees it, or None if the runtime does not offer it.
+
+        Draft extension (docs/proposals/AIP-0.2-DESKTOP-EXTENSIONS.md §1). AIP 0.1's manifest cannot
+        declare it, so the client probes ``<base>/session`` beside the objectives endpoint.
+        """
+        base = self._endpoint("objectives").rsplit("/", 1)[0]
+        try:
+            out = self._json("GET", f"{base}/session")
+        except AIPError as e:
+            if e.status in (404, 501):
+                return None
+            raise
+        shape = {"client_id": str, "name": str, "principal": str, "scopes": list, "expires_at": str}
+        if set(out) != set(shape) or not all(isinstance(out[k], t) for k, t in shape.items()) \
+                or not all(isinstance(x, str) for x in out["scopes"]):
+            raise AIPError(0, "protocol", "the runtime's session description is malformed")
+        return out
+
     # ---- objectives -------------------------------------------------------------------------
     def objectives(self) -> list[dict]:
         out = self._json("GET", self._endpoint("objectives"))

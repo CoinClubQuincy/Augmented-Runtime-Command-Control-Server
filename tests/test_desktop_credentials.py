@@ -34,14 +34,19 @@ class DesktopCredentialTests(unittest.TestCase):
         with self.assertRaises(CredentialError):
             self.creds.source(RUNTIME, "decide")()
 
-    def test_only_arc_client_tokens_are_accepted(self):
-        for bad in ("hunter2", "ghp_" + "a" * 36, TOKEN + "x", ""):
+    def test_only_bearer_tokens_are_accepted(self):
+        for bad in ("hunter2", "my password is long enough to pass", "x" * 600, TOKEN + "\nmore", ""):
             with self.assertRaises(CredentialError):
                 self.creds.save(RUNTIME, "session", bad)
         with self.assertRaises(CredentialError):
             self.creds.save(RUNTIME, "admin", TOKEN)
         with self.assertRaises(Exception):
             self.creds.save("http://example.com", "session", TOKEN)  # unsafe transport is refused too
+
+    def test_a_ledger_issued_bearer_is_accepted(self):
+        ledger = "Zk9" + "q" * 40  # the live server's ledger issues opaque bearers, not arc1 tokens
+        self.creds.save(RUNTIME, "session", ledger)
+        self.assertEqual(self.creds.source(RUNTIME, "session")(), ledger)
 
     def test_replacing_and_forgetting(self):
         self.creds.save(RUNTIME, "session", TOKEN)

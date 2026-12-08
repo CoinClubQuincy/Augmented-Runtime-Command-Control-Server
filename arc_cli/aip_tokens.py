@@ -56,6 +56,7 @@ class Client:
     name: str
     principal: str
     scopes: frozenset
+    expires: float | None = None
 
     def may(self, scope: str) -> bool:
         return scope in self.scopes
@@ -179,7 +180,7 @@ class Registry:
         self.db.execute("UPDATE clients SET last_used=? WHERE id=?", (now, row["id"]))
         if "approvals:decide" in row["scopes"].split() and row["principal"] != "human":
             return None  # defence in depth: never honour a decide scope on an agent token
-        return Client(row["id"], row["name"], row["principal"], frozenset(row["scopes"].split()))
+        return Client(row["id"], row["name"], row["principal"], frozenset(row["scopes"].split()), row["expires"])
 
 
 def write_token_file(path, token: str) -> None:

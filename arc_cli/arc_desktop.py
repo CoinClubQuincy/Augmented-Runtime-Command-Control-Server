@@ -204,12 +204,12 @@ class Desktop:
             manifest = client.connect()
             caps = client.capabilities()
             client.objectives()  # proves the credential before the window says "connected"
-            return client, desktop_model.runtime_health(origin, manifest, caps), caps
+            return client, desktop_model.runtime_health(origin, manifest, caps), caps, client.session()
         self.status.set(f"Connecting to {origin}…")
         self._run(probe, self._connected)
 
     def _connected(self, value):
-        self.client, self.health, caps = value
+        self.client, self.health, caps, session = value
         self.capabilities = caps
         self.objectives, self.order, self.selected, self.events = {}, [], None, {}
         h = self.health
@@ -219,6 +219,8 @@ class Desktop:
                  "Capabilities by strongest effect: " + ", ".join(f"{e} {n}" for e, n in h.capabilities_by_effect)]
         if h.unavailable:
             lines.append("Unavailable: " + ", ".join(h.unavailable))
+        cred_lines, cred_warnings = desktop_model.credential_summary(session, time.time())
+        lines += [""] + cred_lines + [f"Warning: {w}" for w in cred_warnings]
         lines += ["", "Credentials on this machine:",
                   f"  session: {'stored' if self.creds.has(h.origin, 'session') else 'none'}",
                   f"  decide: {'stored' if self.creds.has(h.origin, 'decide') else 'none'}", ""]

@@ -4,6 +4,24 @@ Status: **draft for agreement with the ARC Runtime owner.** Nothing here changes
 
 ARC Desktop is an AIP client and keeps no runtime state of its own. AIP 0.1 covers objectives, events, approvals, artifacts and evidence. Three things Desktop has been asked to provide have no AIP surface yet: conversations with planners, a view of the calling credential, and worker visibility. This proposal adds them as optional features a runtime declares in its manifest. A client that does not see a feature does not use it.
 
+## 0. Agreed so far with the runtime owner
+
+Each extension is a **view of a store the runtime already has**. None adds a store, a scheduler, a registry or an authentication system.
+
+| Extension | Backed by (live profile) |
+| --- | --- |
+| `session` | the runtime's existing credential record for the caller |
+| `conversations` | the runtime's existing conversation sessions |
+| `workers` | the runtime's seat registry and worker-progress observer |
+
+Also agreed:
+- Rules C1–C4.
+- `session` ships first.
+- This file stays in `docs/proposals/` until both sides agree. It then moves into `interop/aip` as 0.2 with new checksums, after the owner approves.
+- A live runtime authenticates AIP clients with its existing credential system. `arc_cli/aip_tokens.py` serves the fixture profile only.
+
+AIP 0.1's manifest lists `features` and `endpoints` as closed sets, so a 0.1 runtime cannot declare these extensions. Until 0.2, a client probes for them: `GET <objectives base>/session` answering 404 means the runtime does not offer it. The fixture runtime serves `session` this way.
+
 ## 1. `session`: what this credential is
 
 `GET {session}` returns the authenticated client as the runtime sees it:
@@ -21,12 +39,13 @@ ARC Desktop is an AIP client and keeps no runtime state of its own. AIP 0.1 cove
 
 Resources:
 
-- `POST {conversations}` with `{client_request_id, title, planner: {skills, constraints}}` returns a conversation. The runtime picks the planner by role, skill and constraint (rule R6), never by provider.
+- `POST {conversations}` with `{client_request_id, title?, with?, planner?: {skills, constraints}}` returns a conversation. The runtime picks the planner by role, skill and constraint (rule R6), never by provider.
 - `GET {conversations}` and `GET {conversations}/{id}`.
-- `POST {conversations}/{id}/messages` with `{client_request_id, text}` adds a message from the calling principal.
-- `GET {conversations}/{id}/messages?after=` returns messages in order: `seq` starts at 1 and rises by exactly 1, like events.
+- `POST {conversations}/{id}/turns` with `{client_request_id, text, refs?}` adds a turn from the calling principal. `refs` may name objectives.
+- `GET {conversations}/{id}/turns?after=&limit=` returns turns in order: `seq` starts at 1 and rises by exactly 1, like events. Reads are always paged and indexed. A conversation store can be very large, and a long unpaged read can block its writers.
+- `POST {conversations}` may name `with`: `"arc"` (the runtime itself) or `"worker:<id>"`. The runtime delivers turns to a worker one at a time, under a single-writer lease on that worker's session. The client never addresses a worker any other way.
 
-A message is:
+A turn is:
 
 ```json
 { "conversation_id": "cv-1", "seq": 4, "at": "...", "author": {"kind": "planner", "capability": "planner.local"},
@@ -39,7 +58,8 @@ Rules:
 - **C2 Provenance.** An objective created from a proposal carries `origin: {conversation_id, seq}`. This is the one change to the objective-request schema, and it is optional.
 - **C3 Authorship is the token's.** A human message is attributed to the authenticated principal. An `agent` token cannot post as `human`.
 - **C4 The runtime owns memory.** Transcripts live in the runtime (ADR-0049: external models never own identity, authority or memory). A planner model receives the conversation for each turn; it does not keep it.
-- **C5 Same failure rules.** Size limits, error codes and idempotent `client_request_id` behave as they do for objectives.
+- **C5 An approval is never a turn.** Decisions go through `approvals` with the exact hash; a runtime refuses a conversational "approve".
+- **C6 Same failure rules.** Size limits, error codes and idempotent `client_request_id` behave as they do for objectives.
 
 Scopes: `conversations:read` and `conversations:write`. `approvals:decide` stays separate and is never needed to converse.
 
@@ -56,12 +76,23 @@ Scopes: `conversations:read` and `conversations:write`. `approvals:decide` stays
 - Desktop shows seats; it never addresses a worker directly.
 - Scope: `workers:read`.
 
-## 4. Manifest
+## 4. Approval subject: show exactly what the hash binds
+
+AIP 0.1 gives `action.request_hash` but not the document it hashes. A client can show the plan and the hash side by side, but it cannot prove the plan it shows is the one the hash binds.
+
+Proposal: an approval action may carry `subject`, which is the exact JSON the runtime hashed. The rule is `request_hash == sha256(canonical(subject))`. A client then:
+- recomputes the hash;
+- refuses to offer a decision when the recomputed hash differs;
+- shows `subject` as the thing being approved.
+
+A runtime whose approvals bind a plan hash sets `subject` to that plan.
+
+## 5. Manifest
 
 New `features` values: `session`, `conversations`, `workers`. New `endpoints` keys of the same names.
 
-## Questions for the runtime owner
+## Open
 
-1. Does ARC Runtime's native profile already have a conversation or transcript store, or a seat registry, that these should map onto, rather than adding new ones?
-2. Should `session` ship first, on its own? It is small and closes the "security visibility" gap for Desktop.
-3. Are you happy for this proposal to live in `docs/proposals/` until both sides agree, then move into `interop/aip` as 0.2?
+- Retention for conversation stores, before heavy client use. This is the owner's ruling.
+- Credential enrollment by digest: the device generates the secret and the runtime's issuer records only its digest. This waits on a founder decision.
+- Whether `subject` (section 4) is acceptable to the runtime owner.

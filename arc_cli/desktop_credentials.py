@@ -9,20 +9,23 @@ Credentials are stored per runtime origin and per role:
 - ``session``: reads objectives and submits or cancels them.
 - ``decide``: decides approvals. Kept apart so the credential that asks for work never approves it.
 
-Only ``arc1.`` client tokens are accepted, so the vault never holds anything else by mistake.
-Tokens are issued, rotated and revoked by the runtime (``aip_server client ...``); removing one
-here only forgets it on this machine.
+A credential is whatever bearer token the runtime's own credential system issues: an ``arc1.``
+client token from the fixture runtime's registry, or a token from the live server's credential
+ledger. Desktop has no credential system of its own. Only bearer-token characters (RFC 6750) are
+accepted, so a pasted sentence, a key file or a password-like string is refused. Tokens are
+issued, rotated and revoked by the runtime; removing one here only forgets it on this machine.
 """
 from __future__ import annotations
 
 import hashlib
+import re
 from pathlib import Path
 from typing import Callable
 
 from .aip_client import check_origin
-from .aip_tokens import TOKEN
 from .keyservice import KeyService, KeyServiceError, Protector
 
+BEARER = re.compile(r"^[A-Za-z0-9._~+/=-]{32,512}$")
 ROLES = ("session", "decide")
 ACTOR = "arc-desktop"
 
@@ -46,8 +49,8 @@ class DesktopCredentials:
 
     def save(self, origin: str, role: str, token: str) -> None:
         token = token.strip()
-        if not TOKEN.match(token):
-            raise CredentialError("that is not an ARC client token (arc1.tk-...)")
+        if not BEARER.match(token):
+            raise CredentialError("that is not a bearer token: 32-512 letters, digits and . _ ~ + / = -")
         name = _name(origin, role)
         purpose = f"ARC Desktop {role} credential for {check_origin(origin)}"
         try:
