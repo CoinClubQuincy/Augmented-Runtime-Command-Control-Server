@@ -16,7 +16,7 @@ from tkinter import ttk, filedialog, messagebox, simpledialog
 from .portfolio_api import new_token, read_token
 from .portfolio_client import Client, chat
 from .portfolio_graph import CATALOG
-from .portfolio_desktop_context import current_selection, approval_review, objective_projection, receipt_projection
+from .portfolio_desktop_context import current_selection, approval_review, objective_projection, receipt_projection, runtime_health, checked_fixture_action
 from . import attribution
 
 
@@ -70,6 +70,7 @@ def launch_local(directory, port=8769):
 class Desktop:
     def __init__(self,root):
         self.root=root; self.client=None; self.selected=None; self.current=None; self.ids=[]; self.busy=False; self.evidence_view=False
+        self.role=None; self.worker=None; self.mutation_blocked=False
         self.results=queue.Queue(); root.title('ARC Desktop — fixture preview'); root.geometry('1060x700'); root.minsize(820,540)
         top=ttk.Frame(root,padding=12); top.pack(fill='x')
         ttk.Label(top,text='ARC',font=('TkDefaultFont',20,'bold')).pack(side='left')
@@ -114,18 +115,36 @@ class Desktop:
             self.write(self.details,str(exc)); return False
         for row in projection['rows']:self.graph_view.insert('','end',values=row)
         return True
-    def run(self,fn,callback):
+    def run(self,fn,callback,*,runtime=False,mutation=False):
         if self.busy:return
         self.busy=True
         def task():
-            try:self.results.put((callback,fn(),None))
-            except Exception as e:self.results.put((callback,None,str(e)))
+            try:self.results.put((callback,fn(),None,runtime,mutation))
+            except Exception:self.results.put((callback,None,True,runtime,mutation))
         threading.Thread(target=task,daemon=True).start()
+    def invalidate_runtime(self):
+        self.role=None; self.worker=None; self.current=None; self.evidence_view=False
+        self.clear_graph(); self.write(self.details,'Runtime state unavailable; refresh required.')
+        self.status.set('Unavailable · fixture state not current')
+    def can_mutate(self,operator=False):
+        if self.busy or not self.client:return False
+        if self.mutation_blocked:
+            self.write(self.conversation,'Previous command outcome uncertain. Review runtime records before reconnecting.',True)
+            return False
+        if self.worker!='running' or self.role not in ('client','operator') or (operator and self.role!='operator'):
+            self.write(self.conversation,'Current runtime health or authority does not permit this command.',True)
+            return False
+        return True
     def drain(self):
         try:
             while True:
-                callback,value,error=self.results.get_nowait(); self.busy=False
-                if error: self.write(self.conversation,'Error: '+error,True)
+                callback,value,error,runtime,mutation=self.results.get_nowait(); self.busy=False
+                if error:
+                    if runtime:self.invalidate_runtime()
+                    if mutation:
+                        self.mutation_blocked=True
+                        self.write(self.conversation,'Command not confirmed. Inspect runtime records; no automatic retry.',True)
+                    else:self.write(self.conversation,'Request unavailable. No successful result was confirmed.',True)
                 else: callback(value)
         except queue.Empty:pass
         self.root.after(100,self.drain)
@@ -134,28 +153,40 @@ class Desktop:
         self.root.after(1500,self.poll)
     def connected(self,client):
         self.client=client; self.selected=None; self.current=None; self.evidence_view=False
+        self.role=None; self.worker=None; self.mutation_blocked=False
         self.ids=[]; self.listbox.delete(0,'end'); self.clear_graph(); self.write(self.details,'Select an objective.')
-        self.status.set('Connected · fixture only'); self.refresh()
+        self.status.set('Checking fixture runtime…'); self.refresh()
     def local(self):
+        if self.busy:return
+        if self.mutation_blocked and not messagebox.askyesno('Unconfirmed command',
+            'Have you reviewed the previous command outcome? Reconnecting clears the local command hold.'):
+            return
         self.run(lambda:launch_local(default_state_directory()),self.connected)
     def remote(self):
+        if self.busy:return
+        if self.mutation_blocked and not messagebox.askyesno('Unconfirmed command',
+            'Have you reviewed the previous command outcome? Reconnecting clears the local command hold.'):
+            return
         url=simpledialog.askstring('Connect','HTTPS remote origin or loopback HTTP origin')
         if not url:return
         token=simpledialog.askstring('Credential','ARC fixture credential',show='*')
         if not token:return
         def connect():
             c=Client(url,token)
-            if c.health()['profile']!='fixture-only':raise ValueError('not a fixture gateway')
+            runtime_health(c.health())
             return c
         self.run(connect,self.connected)
     def refresh(self):
         if not self.client:return
         client=self.client; selected=self.selected
         def collect():
-            rows=client.runs(); return rows,client.show(selected) if selected and any(r['id']==selected for r in rows) else None
+            role,worker=runtime_health(client.health())
+            rows=client.runs(); return role,worker,rows,client.show(selected) if selected and any(r['id']==selected for r in rows) else None
         def update(pair):
             if self.client is not client:return
-            rows,current=pair; self.ids=[r['id'] for r in rows]; self.listbox.delete(0,'end')
+            self.role,self.worker,rows,current=pair
+            self.status.set('Fixture · '+self.role+' · worker '+self.worker+(' · command hold' if self.mutation_blocked else ''))
+            self.ids=[r['id'] for r in rows]; self.listbox.delete(0,'end')
             for r in rows:self.listbox.insert('end',r['name']+' · '+r['status'])
             if self.selected in self.ids:self.listbox.selection_set(self.ids.index(self.selected))
             if self.selected!=selected:return
@@ -167,7 +198,7 @@ class Desktop:
             elif not self.current:
                 self.clear_graph(); self.evidence_view=False
                 self.write(self.details,'Objective unavailable; no current plan is authorized.')
-        self.run(collect,update)
+        self.run(collect,update,runtime=True)
     def choose(self,_event):
         selection=self.listbox.curselection()
         if selection and selection[0]<len(self.ids):
@@ -176,7 +207,7 @@ class Desktop:
             self.selected=selected; self.current=None; self.evidence_view=False
             self.clear_graph(); self.write(self.details,'Loading selected objective…'); self.refresh()
     def submit(self):
-        if not self.client:return
+        if not self.can_mutate():return
         name=self.demo.get()
         def created(result):
             if self.client is not client:return
@@ -184,9 +215,9 @@ class Desktop:
             self.write(self.details,'Loading selected objective…')
             self.write(self.conversation,'Objective created: '+CATALOG[name][0]+'\nExecution waits for operator approval.',True); self.refresh()
         client=self.client
-        self.run(lambda:client.submit(name),created)
+        self.run(lambda:checked_fixture_action(client,'submit',name=name),created,runtime=True,mutation=True)
     def approve(self):
-        if self.busy or not self.client:return
+        if not self.can_mutate(operator=True):return
         client=self.client; selected=self.selected
         r=current_selection(client,self.client,selected,self.selected,self.current)
         try: review=approval_review(r)
@@ -194,13 +225,15 @@ class Desktop:
             self.write(self.conversation,str(exc),True); return
         if messagebox.askyesno('Approve exact fixture plan',review['display']):
             if self.client is not client or self.selected!=selected or self.current is not r or self.busy:return
-            self.run(lambda:client.approve(review['run'],review['plan_hash']),lambda _:self.refresh())
+            self.run(lambda:checked_fixture_action(client,'approve',run=review['run'],plan_hash=review['plan_hash']),
+                     lambda _:self.refresh(),runtime=True,mutation=True)
     def cancel(self):
-        if self.busy or not self.client or not self.selected:return
+        if not self.can_mutate(operator=True) or not self.selected:return
         client=self.client; run=self.selected
         if messagebox.askyesno('Cancel objective','Cancel this fixture objective?\nObjective: '+run):
             if self.client is not client or self.selected!=run or self.busy:return
-            self.run(lambda:client.cancel(run),lambda _:self.refresh())
+            self.run(lambda:checked_fixture_action(client,'cancel',run=run),lambda _:self.refresh(),
+                     runtime=True,mutation=True)
     def evidence(self):
         if self.selected and self.client and not self.busy:
             run=self.selected; client=self.client
@@ -213,9 +246,9 @@ class Desktop:
                 self.evidence_view=True
                 self.write(self.details,'Fixture receipt chain checked locally. This is not independent outcome verification.\n'
                            +str(len(receipts))+' receipts\n'+json.dumps(rows,indent=2))
-            self.run(lambda:client.evidence(run),display)
+            self.run(lambda:client.evidence(run),display,runtime=True)
     def stop(self):
-        if not self.client or self.busy:return
+        if not self.can_mutate(operator=True):return
         client=self.client
         if messagebox.askyesno('Stop runtime','Stop this fixture runtime at '+client.url+'? Queued work will wait until restarted.'):
             if self.client is not client or self.busy:return
@@ -224,7 +257,7 @@ class Desktop:
                 self.client=None; self.selected=None; self.current=None; self.evidence_view=False
                 self.ids=[]; self.listbox.delete(0,'end'); self.clear_graph(); self.write(self.details,'Runtime disconnected.')
                 self.status.set('Disconnected · runtime stopped')
-            self.run(lambda:client.call('/v1/shutdown',{}),stopped)
+            self.run(lambda:checked_fixture_action(client,'shutdown'),stopped,runtime=True,mutation=True)
     def send_chat(self):
         if self.busy:return
         prompt=self.prompt.get(); model=self.model.get(); provider=self.provider.get()

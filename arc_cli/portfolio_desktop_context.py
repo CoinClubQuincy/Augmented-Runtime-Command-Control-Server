@@ -91,3 +91,41 @@ def receipt_projection(run, events):
         previous = event['hash']
         rows.append((event['node'], previous))
     return rows
+
+
+def runtime_health(report):
+    """Admit only the documented fixture profile and known role/state."""
+    if (not isinstance(report, dict) or report.get('profile') != 'fixture-only'
+            or report.get('role') not in ('client', 'operator')
+            or report.get('worker') not in ('starting', 'running', 'stopped', 'failed')):
+        raise ValueError('Unrecognized fixture runtime health response.')
+    return report['role'], report['worker']
+
+
+def checked_fixture_action(client, operation, *, name=None, run=None, plan_hash=None):
+    """Recheck authority before dispatch. Never retry or infer an outcome."""
+    if operation not in ('submit', 'approve', 'cancel', 'shutdown'):
+        raise ValueError('Unsupported fixture operation.')
+    role, worker = runtime_health(client.health())
+    if worker != 'running':
+        raise ValueError('Fixture worker is not running.')
+    if operation != 'submit' and role != 'operator':
+        raise ValueError('Operator authority required.')
+    if operation == 'submit':
+        if name not in CATALOG_NAMES:
+            raise ValueError('Unknown fixture objective.')
+        return client.submit(name)
+    if operation == 'shutdown':
+        return client.call('/v1/shutdown', {})
+    record = client.show(run)
+    if not isinstance(record, dict) or record.get('id') != run:
+        raise ValueError('Objective identity changed.')
+    objective_projection(record)
+    if operation == 'approve':
+        review = approval_review(record)
+        if review['plan_hash'] != plan_hash:
+            raise ValueError('Plan changed since review.')
+        return client.approve(run, plan_hash)
+    if record['status'] in ('verified', 'failed', 'cancelled'):
+        raise ValueError('Objective is already terminal.')
+    return client.cancel(run)
