@@ -104,22 +104,32 @@ def _registry_item(rows: list[dict[str, Any]], item_id: str, kind: str) -> dict[
 def _bounded_path(reg: Registry, root_id: str, relative: str = ".") -> tuple[Path, dict[str, Any]]:
     root_spec = _registry_item(reg.roots, root_id, "root")
     root = Path(expand(root_spec["path"])).resolve()
-    candidate = (root / relative).resolve()
+    rel = Path(relative)
+    if rel.is_absolute() or rel.drive or ".." in rel.parts:
+        raise PermissionError("path escapes registered root")
+    denied = root_spec.get("deny", [])
+    if any(fnmatch.fnmatch(part.lower(), pattern.lower()) for part in rel.parts for pattern in denied):
+        raise PermissionError("path matches a protected-name boundary")
+    candidate = root
+    for part in rel.parts:
+        candidate = candidate / part
+        if candidate.is_symlink():
+            raise PermissionError("symbolic links are outside the registered file adapter contract")
+    resolved = candidate.resolve()
     try:
-        candidate.relative_to(root)
+        rel_parts = resolved.relative_to(root).parts
     except ValueError as exc:
         raise PermissionError("path escapes registered root") from exc
-    rel_parts = candidate.relative_to(root).parts
-    denied = root_spec.get("deny", [])
     if any(fnmatch.fnmatch(part.lower(), pattern.lower()) for part in rel_parts for pattern in denied):
         raise PermissionError("path matches a protected-name boundary")
-    return candidate, root_spec
+    return resolved, root_spec
 
 
 def _text_file(path: Path, limit: int = 262_144) -> str:
     if not path.is_file():
         raise ValueError(f"not a file: {path}")
-    raw = path.read_bytes()[:limit + 1]
+    with path.open("rb") as handle:
+        raw = handle.read(limit + 1)
     if len(raw) > limit:
         raise ValueError(f"file exceeds bounded read limit ({limit} bytes)")
     if b"\x00" in raw:
@@ -131,19 +141,23 @@ def file_operation(name: str, reg: Registry, args: list[str]) -> dict[str, Any]:
     if name == "root.list":
         return {"roots": [{**item, "path": expand(item["path"])} for item in reg.roots],
                 "count": len(reg.roots)}
-    root_id, relative = args[0], (args[1] if len(args) > 1 else ".")
+    root_id = args[0]
+    relative = (args[2] if len(args) == 3 else ".") if name == "file.search" else (args[1] if len(args) > 1 else ".")
     path, root_spec = _bounded_path(reg, root_id, relative)
+    root = Path(expand(root_spec["path"])).resolve()
     if name == "file.list":
         if not path.is_dir():
             raise ValueError(f"not a directory: {relative}")
         rows = []
         for child in sorted(path.iterdir(), key=lambda item: item.name)[:500]:
             try:
-                resolved = child.resolve(); resolved.relative_to(Path(expand(root_spec["path"])).resolve())
-            except (OSError, ValueError):
+                admitted, _ = _bounded_path(reg, root_id, str(child.relative_to(root)))
+                if not (admitted.is_file() or admitted.is_dir()):
+                    continue
+                rows.append({"name": child.name, "type": "dir" if admitted.is_dir() else "file",
+                             "bytes": admitted.stat().st_size if admitted.is_file() else None})
+            except (OSError, ValueError, PermissionError):
                 continue
-            rows.append({"name": child.name, "type": "dir" if child.is_dir() else "file",
-                         "bytes": child.stat().st_size if child.is_file() else None})
         return {"root": root_id, "path": relative, "entries": rows, "count": len(rows),
                 "truncated": len(rows) == 500}
     if name == "file.show":
@@ -156,26 +170,44 @@ def file_operation(name: str, reg: Registry, args: list[str]) -> dict[str, Any]:
         return {"root": root_id, "path": relative, "algorithm": "sha256", "digest": digest.hexdigest(),
                 "bytes": path.stat().st_size}
     if name == "file.search":
-        query = args[1]; base_relative = args[2] if len(args) == 3 else "."
-        base, _ = _bounded_path(reg, root_id, base_relative)
-        if not base.is_dir(): raise ValueError(f"not a directory: {base_relative}")
-        matches = []; scanned = 0
-        for item in base.rglob("*"):
-            if len(matches) >= 200 or scanned >= 4000: break
-            if not item.is_file() or item.stat().st_size > 262_144: continue
+        query = args[1]; base_relative = relative
+        if not path.is_dir(): raise ValueError(f"not a directory: {base_relative}")
+        matches = []; scanned = 0; visited = 0; truncated = False
+        # Walk only admitted directories; never traverse a protected subtree.
+        pending = [path]
+        while pending and not truncated:
+            directory = pending.pop()
             try:
-                item.relative_to(Path(expand(root_spec["path"])).resolve())
-                text = _text_file(item)
-            except (OSError, ValueError, PermissionError):
+                with os.scandir(directory) as entries:
+                    for entry in entries:
+                        if visited >= 4000 or len(matches) >= 200:
+                            truncated = True
+                            break
+                        visited += 1
+                        item = Path(entry.path)
+                        try:
+                            relative_item = str(item.relative_to(root))
+                            admitted, _ = _bounded_path(reg, root_id, relative_item)
+                            if admitted.is_dir():
+                                pending.append(admitted)
+                                continue
+                            if not admitted.is_file() or admitted.stat().st_size > 262_144:
+                                continue
+                            text = _text_file(admitted)
+                        except (OSError, ValueError, PermissionError):
+                            continue
+                        scanned += 1
+                        for line_no, line in enumerate(text.splitlines(), 1):
+                            if query.lower() in line.lower():
+                                matches.append({"path": relative_item, "line": line_no, "text": line[:500]})
+                                if len(matches) >= 200:
+                                    truncated = True
+                                    break
+                        if truncated: break
+            except OSError:
                 continue
-            scanned += 1
-            for line_no, line in enumerate(text.splitlines(), 1):
-                if query.lower() in line.lower():
-                    matches.append({"path": str(item.relative_to(Path(expand(root_spec["path"])).resolve())),
-                                    "line": line_no, "text": line[:500]})
-                    if len(matches) >= 200: break
         return {"root": root_id, "path": base_relative, "query": query, "matches": matches,
-                "count": len(matches), "files_scanned": scanned, "truncated": len(matches) >= 200}
+                "count": len(matches), "files_scanned": scanned, "truncated": truncated}
     raise ValueError(f"unknown file operation: {name}")
 
 
