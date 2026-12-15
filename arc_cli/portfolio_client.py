@@ -1,6 +1,7 @@
 """Bounded HTTP client for ARC fixture API; no redirects or plaintext remote tokens."""
 from __future__ import annotations
 import json
+import re
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import Request, build_opener, HTTPRedirectHandler, ProxyHandler
@@ -11,12 +12,31 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 def endpoint(url):
-    p=urlsplit(url)
-    if p.username or p.password or p.query or p.fragment or p.path not in ('','/') or not p.hostname:
+    if not isinstance(url,str) or not url or any(ord(c)<=32 or ord(c)==127 for c in url) or any(c in url for c in '\\?#'):
         raise ValueError('enter an HTTPS origin or local loopback origin')
+    try:
+        p=urlsplit(url)
+        port=p.port
+        if (p.username is not None or p.password is not None or p.path not in ('','/')
+                or not p.hostname or '%' in p.netloc or p.netloc.endswith(':')
+                or port == 0):
+            raise ValueError('invalid origin')
+    except ValueError:
+        raise ValueError('enter an HTTPS origin or local loopback origin') from None
     if p.scheme!='https' and not (p.scheme=='http' and p.hostname in ('127.0.0.1','localhost','::1')):
         raise ValueError('remote connection requires HTTPS')
     return url.rstrip('/')
+
+
+_RUN = re.compile(r'[0-9a-f]{32}')
+_READ_ROUTE = re.compile(r'/v1/runs/[0-9a-f]{32}(?:/evidence)?')
+_WRITE_ROUTE = re.compile(r'/v1/runs/[0-9a-f]{32}/(?:approve|cancel)')
+
+
+def run_path(run):
+    if not isinstance(run,str) or not _RUN.fullmatch(run):
+        raise ValueError('invalid fixture run identity')
+    return '/v1/runs/'+run
 
 
 def json_request(url, token, data=None, timeout=5):
@@ -36,16 +56,23 @@ def json_request(url, token, data=None, timeout=5):
 class Client:
     def __init__(self,url,token): self.url=endpoint(url); self.token=token
     def call(self,path,data=None):
-        if not path.startswith('/v1/') or '//' in path or '..' in path: raise ValueError('invalid API path')
+        if not isinstance(path,str):
+            raise ValueError('invalid fixture API path')
+        if data is None:
+            allowed=path in ('/v1/health','/v1/catalog','/v1/runs') or _READ_ROUTE.fullmatch(path)
+        else:
+            allowed=path in ('/v1/runs','/v1/shutdown') or _WRITE_ROUTE.fullmatch(path)
+        if not allowed:
+            raise ValueError('invalid fixture API path or method')
         return json_request(self.url+path,self.token,data)
     def health(self): return self.call('/v1/health')
     def catalog(self): return self.call('/v1/catalog')
     def runs(self): return self.call('/v1/runs')
     def submit(self,name): return self.call('/v1/runs',{'name':name})
-    def show(self,run): return self.call('/v1/runs/'+run)
-    def evidence(self,run): return self.call('/v1/runs/'+run+'/evidence')
-    def approve(self,run,plan_hash): return self.call('/v1/runs/'+run+'/approve',{'plan_hash':plan_hash})
-    def cancel(self,run): return self.call('/v1/runs/'+run+'/cancel',{})
+    def show(self,run): return self.call(run_path(run))
+    def evidence(self,run): return self.call(run_path(run)+'/evidence')
+    def approve(self,run,plan_hash): return self.call(run_path(run)+'/approve',{'plan_hash':plan_hash})
+    def cancel(self,run): return self.call(run_path(run)+'/cancel',{})
 
 
 def chat(provider,model,prompt,key=None):
