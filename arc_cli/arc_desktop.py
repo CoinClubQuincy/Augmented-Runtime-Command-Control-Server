@@ -58,7 +58,10 @@ class Desktop:
         self.objectives: dict[str, dict] = {}
         self.order: list[str] = []
         self.selected: str | None = None
-        self.events: dict[str, tuple[str | None, list]] = {}
+        self.events: dict[str, tuple[str | None, list, list]] = {}
+        self.scope = desktop_model.DesktopScope()
+        self._artifacts = {}
+        self.mutation_pending = False
         self.inflight = False
         self.results: queue.Queue = queue.Queue()
 
@@ -146,27 +149,55 @@ class Desktop:
         widget.configure(state="disabled")
 
     # ---- background work --------------------------------------------------------------------
-    def _run(self, fn, done):
-        """Runs ``fn`` off the UI thread; ``done`` gets its result on the UI thread."""
+    def _run(self, fn, done, *, selection_bound=False, failed=None):
+        """Deliver only results belonging to the current runtime/selection."""
+        stamp = self.scope.capture(selection_bound)
         def task():
             try:
-                self.results.put((done, fn(), None))
-            except (AIPError, CredentialError, OSError, ValueError) as e:
-                self.results.put((done, None, str(e)))
+                self.results.put((stamp, done, failed, fn(), None))
+            except (AIPError, CredentialError, OSError, ValueError, KeyError) as e:
+                self.results.put((stamp, done, failed, None, str(e)))
         threading.Thread(target=task, daemon=True).start()
 
     def _drain(self):
         try:
             while True:
-                done, value, error = self.results.get_nowait()
-                if error:
+                stamp, done, failed, value, error = self.results.get_nowait()
+                if not self.scope.accepts(stamp):
+                    continue
+                if error is not None:
                     self.status.set(f"{self._where()} · {error}")
-                    self.inflight = False
+                    if failed:
+                        failed()
                 else:
                     done(value)
         except queue.Empty:
             pass
         self.root.after(100, self._drain)
+
+    def _clear_detail(self):
+        for widget in (self.overview, self.timeline, self.evidence_view, self.artifact_view, self.approval_view):
+            self._write(widget, "")
+        self.approval_note.set("")
+        self._artifacts = {}
+        self.artifact_list.delete(*self.artifact_list.get_children())
+        self.canvas.delete("all")
+
+    def _select_objective(self, oid):
+        self.scope.select()
+        self.selected = oid
+        self.inflight = False
+        self._clear_detail()
+
+    def _reset_connection(self):
+        self.scope.reconnect()
+        self.client = self.health = None
+        self.capabilities = []
+        self.objectives, self.order, self.selected, self.events = {}, [], None, {}
+        self.inflight = self.mutation_pending = False
+        self.tree.delete(*self.tree.get_children())
+        self._write(self.runtime_view, "")
+        self._clear_detail()
 
     def _poll(self):
         if self.client and not self.inflight:
@@ -198,7 +229,10 @@ class Desktop:
         self.connect(origin)
 
     def connect(self, origin: str):
+        if self.mutation_pending:
+            return
         client = AIPClient(origin, self.creds.source(origin, "session"))
+        self._reset_connection()
 
         def probe():
             manifest = client.connect()
@@ -235,25 +269,30 @@ class Desktop:
             return
         self.inflight = True
         client, selected = self.client, self.selected
-        cursor, known = self.events.get(selected, (None, [])) if selected else (None, [])
+        cursor, known, known_gaps = self.events.get(selected, (None, [], [])) if selected else (None, [], [])
 
         def collect():
             objs = client.objectives()
             detail = None
             if selected and any(o["id"] == selected for o in objs):
                 obj = next(o for o in objs if o["id"] == selected)
-                new, after, gaps = [], cursor, []
+                new, after, gaps = [], cursor, list(known_gaps)
                 seq = known[-1]["seq"] + 1 if known else 1
-                while True:
+                seen_cursors = {after}
+                for _ in range(20):
                     page = client.events(selected, after, 200, expect_seq=seq)
                     new += page.events
                     gaps += page.gaps
-                    if not page.events or page.next == after:
+                    if not page.events:
                         break
+                    if page.next in seen_cursors:
+                        raise AIPError(0, "protocol", "event cursor did not advance")
+                    seen_cursors.add(page.next)
                     after, seq = page.next, page.events[-1]["seq"] + 1
                 detail = (obj, after, known + new, gaps, client.artifacts(selected), client.evidence(selected))
             return objs, detail
-        self._run(collect, self._refreshed)
+        self._run(collect, self._refreshed, selection_bound=True,
+                  failed=lambda: setattr(self, "inflight", False))
 
     def _refreshed(self, value):
         self.inflight = False
@@ -266,17 +305,19 @@ class Desktop:
             self.tree.insert("", "end", iid=r.id, text=r.title, values=(r.label,), tags=("needs",) if r.needs_you else ())
         if self.selected in self.objectives:
             self.tree.selection_set(self.selected)
-        if detail:
+        if self.selected and self.selected not in self.objectives:
+            self._select_objective(None)
+        elif detail and detail[0]["id"] == self.selected:
             self._show(*detail)
 
     def _choose(self, _event=None):
         sel = self.tree.selection()
         if sel and sel[0] != self.selected:
-            self.selected = sel[0]
+            self._select_objective(sel[0])
             self.refresh()
 
     def _show(self, obj, cursor, events, gaps, artifacts, evidence):
-        self.events[obj["id"]] = (cursor, events)
+        self.events[obj["id"]] = (cursor, events, gaps)
         row = desktop_model.objective_row(obj)
         lines = [obj["title"], f"State: {row.label}", f"Id: {obj['id']}", f"Acceptance digest: {obj['acceptance_digest']}",
                  f"Iterations: {obj['iterations']}", "", "Acceptance criteria:"]
@@ -329,7 +370,9 @@ class Desktop:
         sel = self.artifact_list.selection()
         if not sel or not self.client:
             return
-        art = self._artifacts[sel[0]]
+        art = self._artifacts.get(sel[0])
+        if art is None:
+            return
         client = self.client
 
         def fetch():
@@ -337,37 +380,51 @@ class Desktop:
 
         def show(value):
             art, data = value
+            if self.artifact_list.selection() != (art["id"],) or self._artifacts.get(art["id"]) != art:
+                return
             head = f"{art['name']} · {art['media_type']} · {art['bytes']} bytes · {art['sha256']} (verified)\n\n"
             if art["media_type"].startswith("text/") or art["media_type"] == "application/json":
                 body = data.decode("utf-8", errors="replace")
             else:
                 body = "(binary content is not displayed)"
             self._write(self.artifact_view, head + body)
-        self._run(fetch, show)
+        self._run(fetch, show, selection_bound=True)
 
     # ---- changing ---------------------------------------------------------------------------
     def new_objective(self):
-        if not self.client:
-            return
-        dialog = ObjectiveDialog(self.root, [c["id"] for c in self.capabilities if c["availability"] == "available"])
-        request = dialog.result
-        if not request:
+        if not self.client or self.mutation_pending:
             return
         client = self.client
+        stamp = self.scope.capture()
+        dialog = ObjectiveDialog(self.root, [c["id"] for c in self.capabilities if c["availability"] == "available"])
+        request = dialog.result
+        if not request or not self.scope.accepts(stamp) or self.mutation_pending:
+            return
+        self.mutation_pending = True
 
         def created(obj):
-            self.selected = obj["id"]
+            self.mutation_pending = False
+            self._select_objective(obj["id"])
             self.refresh()
-        self._run(lambda: client.submit(request), created)
+        self._run(lambda: client.submit(request), created,
+                  failed=lambda: setattr(self, "mutation_pending", False))
 
     def cancel(self):
-        if not (self.client and self.selected):
-            return
-        obj = self.objectives.get(self.selected)
-        if not obj or not messagebox.askyesno("Cancel objective", f"Cancel “{obj['title']}”? The runtime stops its work on it.", parent=self.root):
+        if not (self.client and self.selected) or self.mutation_pending:
             return
         client, oid = self.client, self.selected
-        self._run(lambda: client.cancel(oid), lambda _: self.refresh())
+        stamp = self.scope.capture(True)
+        obj = self.objectives.get(oid)
+        if not obj or not messagebox.askyesno("Cancel objective", f"Cancel “{obj['title']}”? The runtime stops its work on it.", parent=self.root):
+            return
+        if not self.scope.accepts(stamp) or self.mutation_pending:
+            return
+        self.mutation_pending = True
+        def cancelled(_):
+            self.mutation_pending = False
+            self.refresh()
+        self._run(lambda: client.cancel(oid), cancelled,
+                  failed=lambda: setattr(self, "mutation_pending", False))
 
 
 class ObjectiveDialog(simpledialog.Dialog):

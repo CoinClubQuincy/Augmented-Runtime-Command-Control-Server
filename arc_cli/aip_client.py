@@ -96,7 +96,8 @@ class AIPClient:
         self.origin = check_origin(base)
         self._token = token
         self.timeout = timeout
-        self._opener = urllib.request.build_opener(_NoRedirect)
+        # Do not forward runtime credentials through an ambient proxy.
+        self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)
         self.manifest: dict | None = None
         self._endpoints: dict[str, str] = {}
 
@@ -197,14 +198,20 @@ class AIPClient:
         return [self._valid("objective", o, "the objective list") for o in _list(out, "objectives")]
 
     def objective(self, oid: str) -> dict:
-        return self._valid("objective", self._json("GET", self._objective_path(oid)), "an objective")
+        value = self._valid("objective", self._json("GET", self._objective_path(oid)), "an objective")
+        if value["id"] != oid:
+            raise AIPError(0, "protocol", "the runtime returned a different objective")
+        return value
 
     def submit(self, request: dict) -> dict:
         self._valid("objective-request", request, "this request")
         return self._valid("objective", self._json("POST", self._endpoint("objectives"), request), "the submission reply")
 
     def cancel(self, oid: str) -> dict:
-        return self._valid("objective", self._json("POST", self._objective_path(oid) + "/cancel", {}), "the cancel reply")
+        value = self._valid("objective", self._json("POST", self._objective_path(oid) + "/cancel", {}), "the cancel reply")
+        if value["id"] != oid:
+            raise AIPError(0, "protocol", "the runtime returned a different objective for cancellation")
+        return value
 
     def decide(self, oid: str, approval_id: str, decision: str, request_hash: str) -> dict:
         """Sends one approval decision for exactly ``request_hash`` (rule R4)."""

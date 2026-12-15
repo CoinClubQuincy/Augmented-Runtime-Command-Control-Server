@@ -65,3 +65,7 @@ Desktop holds two kinds of credential for each runtime, in separate vault entrie
 - **NetRunner and Command Center views.** Same protocol, no duplicated state.
 
 The older fixture preview (`python -m arc_cli.portfolio_desktop`, docs/PORTFOLIO-DESKTOP.md) remains for its own fixture gateway.
+
+## Native bundle boundary
+
+The desktop launcher opens the AIP client, rather than the old portfolio fixture preview. The bundle includes the AIP validator and schemas. The smoke test uses an isolated fixture runtime and confirms that an objective survives closure; it never sends an approval. Production protocol extensions remain disabled until implemented by the runtime.

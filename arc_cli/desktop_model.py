@@ -275,3 +275,24 @@ def checked_envelope(request: dict, envelope_canonical: str) -> dict | None:
     if not isinstance(env.get("key_id"), str) or not env["key_id"].startswith("sha256:"):
         return None
     return env
+
+
+@dataclass
+class DesktopScope:
+    """Discard background results from a previous runtime or selection."""
+    connection: int = 0
+    selection: int = 0
+
+    def reconnect(self) -> None:
+        self.connection += 1
+        self.selection += 1
+
+    def select(self) -> None:
+        self.selection += 1
+
+    def capture(self, selection_bound: bool = False) -> tuple[int, int | None]:
+        return self.connection, self.selection if selection_bound else None
+
+    def accepts(self, stamp: tuple[int, int | None]) -> bool:
+        connection, selection = stamp
+        return connection == self.connection and (selection is None or selection == self.selection)

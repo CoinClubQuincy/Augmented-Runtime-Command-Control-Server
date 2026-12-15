@@ -348,6 +348,25 @@ class ViewModelRules(unittest.TestCase):
         self.assertFalse(row.terminal)
 
 
+class DesktopScopeTests(unittest.TestCase):
+    def test_reconnect_discards_all_previous_runtime_results(self):
+        scope = desktop_model.DesktopScope()
+        first = scope.capture()
+        detail = scope.capture(True)
+        scope.reconnect()
+        self.assertFalse(scope.accepts(first))
+        self.assertFalse(scope.accepts(detail))
+        self.assertTrue(scope.accepts(scope.capture(True)))
+
+    def test_selection_changes_only_discard_selection_bound_results(self):
+        scope = desktop_model.DesktopScope()
+        runtime = scope.capture()
+        detail = scope.capture(True)
+        scope.select()
+        self.assertTrue(scope.accepts(runtime))
+        self.assertFalse(scope.accepts(detail))
+
+
 class DesktopWindow(unittest.TestCase):
     """The real window against a fixture runtime. Needs Tk and a display."""
 
