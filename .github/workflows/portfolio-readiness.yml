@@ -60,6 +60,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python scripts/generate_portfolio_docs.py --check
+      - run: python -m arc_cli.capability_audit --check
       - name: AIP protocol self-test (fixtures, checksums, conformance against the reference runtime)
         run: python interop/aip/tools/aip_selftest.py
       - run: python -m unittest discover -s tests -p 'test_portfolio*.py' -v
