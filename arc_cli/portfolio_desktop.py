@@ -16,6 +16,7 @@ from tkinter import ttk, filedialog, messagebox, simpledialog
 from .portfolio_api import new_token, read_token
 from .portfolio_client import Client, chat
 from .portfolio_graph import CATALOG
+from .portfolio_desktop_context import current_selection, approval_review
 from . import attribution
 
 
@@ -89,7 +90,7 @@ class Desktop:
         self.demo=tk.StringVar(value='workspace'); ttk.Combobox(center,textvariable=self.demo,values=list(CATALOG),state='readonly').pack(fill='x')
         ttk.Button(center,text='Create fixture objective',command=self.submit).pack(fill='x',pady=4)
         models=ttk.Frame(center); models.pack(fill='x',pady=4)
-        self.provider=tk.StringVar(value='ollama'); ttk.Combobox(models,textvariable=self.provider,values=['ollama','openai'],width=9,state='readonly').pack(side='left')
+        self.provider=tk.StringVar(value='ollama'); ttk.Combobox(models,textvariable=self.provider,values=['ollama'],width=9,state='readonly').pack(side='left')
         self.model=ttk.Entry(models); self.model.pack(side='left',fill='x',expand=True); self.model.insert(0,'')
         self.prompt=ttk.Entry(center); self.prompt.pack(fill='x'); ttk.Button(center,text='Send chat message (no tools)',command=self.send_chat).pack(fill='x',pady=4)
         ttk.Label(right,text='Graph / evidence').pack(anchor='w'); self.details=tk.Text(right,wrap='word',width=32,state='disabled'); self.details.pack(fill='both',expand=True)
@@ -118,7 +119,9 @@ class Desktop:
         if self.client and not self.busy:self.refresh()
         self.root.after(1500,self.poll)
     def connected(self,client):
-        self.client=client; self.selected=None; self.current=None; self.evidence_view=False; self.status.set('Connected · fixture only'); self.refresh()
+        self.client=client; self.selected=None; self.current=None; self.evidence_view=False
+        self.ids=[]; self.listbox.delete(0,'end'); self.write(self.details,'Select an objective.')
+        self.status.set('Connected · fixture only'); self.refresh()
     def local(self):
         self.run(lambda:launch_local(default_state_directory()),self.connected)
     def remote(self):
@@ -133,20 +136,28 @@ class Desktop:
         self.run(connect,self.connected)
     def refresh(self):
         if not self.client:return
-        selected=self.selected
+        client=self.client; selected=self.selected
         def collect():
-            rows=self.client.runs(); return rows,self.client.show(selected) if selected and any(r['id']==selected for r in rows) else None
+            rows=client.runs(); return rows,client.show(selected) if selected and any(r['id']==selected for r in rows) else None
         def update(pair):
+            if self.client is not client:return
             rows,current=pair; self.ids=[r['id'] for r in rows]; self.listbox.delete(0,'end')
             for r in rows:self.listbox.insert('end',r['name']+' · '+r['status'])
-            if selected in self.ids:self.listbox.selection_set(self.ids.index(selected))
-            self.current=current
-            if current and not self.evidence_view:self.write(self.details,json.dumps({k:current[k] for k in ('status','cursor','plan_hash','plan','output')},indent=2))
+            if self.selected in self.ids:self.listbox.selection_set(self.ids.index(self.selected))
+            if self.selected!=selected:return
+            self.current=current_selection(client,self.client,selected,self.selected,current)
+            if self.current and not self.evidence_view:
+                self.write(self.details,json.dumps({k:self.current[k] for k in ('status','cursor','plan_hash','plan','output')},indent=2))
+            elif not self.current and not self.evidence_view:
+                self.write(self.details,'Objective unavailable; no current plan is authorized.')
         self.run(collect,update)
     def choose(self,_event):
         selection=self.listbox.curselection()
-        if selection:
-            self.selected=self.ids[selection[0]]; self.current=None; self.evidence_view=False; self.refresh()
+        if selection and selection[0]<len(self.ids):
+            selected=self.ids[selection[0]]
+            if selected==self.selected:return
+            self.selected=selected; self.current=None; self.evidence_view=False
+            self.write(self.details,'Loading selected objective…'); self.refresh()
     def submit(self):
         if not self.client:return
         name=self.demo.get()
@@ -154,32 +165,40 @@ class Desktop:
             self.selected=result['run']; self.evidence_view=False; self.write(self.conversation,'Objective created: '+CATALOG[name][0]+'\nExecution waits for operator approval.',True); self.refresh()
         self.run(lambda:self.client.submit(name),created)
     def approve(self):
-        r=self.current
-        if not r or r['id']!=self.selected or r['status']!='awaiting_approval':return
-        if messagebox.askyesno('Approve exact fixture plan',r['plan']['objective']+'\nFixture only\nPlan: '+r['plan_hash']+'\nAuthorize this exact plan?'):
-            self.run(lambda:self.client.approve(r['id'],r['plan_hash']),lambda _:self.refresh())
+        if self.busy or not self.client:return
+        client=self.client; selected=self.selected
+        r=current_selection(client,self.client,selected,self.selected,self.current)
+        try: review=approval_review(r)
+        except ValueError as exc:
+            self.write(self.conversation,str(exc),True); return
+        if messagebox.askyesno('Approve exact fixture plan',review['display']):
+            if self.client is not client or self.selected!=selected or self.current is not r or self.busy:return
+            self.run(lambda:client.approve(review['run'],review['plan_hash']),lambda _:self.refresh())
     def cancel(self):
         if self.selected and messagebox.askyesno('Cancel objective','Cancel this fixture objective?'):
             run=self.selected; self.run(lambda:self.client.cancel(run),lambda _:self.refresh())
     def evidence(self):
-        if self.selected:
-            run=self.selected
+        if self.selected and self.client and not self.busy:
+            run=self.selected; client=self.client
             def display(rows):
+                if self.client is not client or self.selected!=run:return
                 self.evidence_view=True; self.write(self.details,json.dumps(rows,indent=2))
-            self.run(lambda:self.client.evidence(run),display)
+            self.run(lambda:client.evidence(run),display)
     def stop(self):
         if self.client and messagebox.askyesno('Stop runtime','Stop this fixture runtime? Queued work will wait until restarted.'):
-            def stopped(_):self.client=None; self.status.set('Disconnected · runtime stopped')
+            def stopped(_):
+                self.client=None; self.selected=None; self.current=None; self.evidence_view=False
+                self.ids=[]; self.listbox.delete(0,'end'); self.write(self.details,'Runtime disconnected.')
+                self.status.set('Disconnected · runtime stopped')
             self.run(lambda:self.client.call('/v1/shutdown',{}),stopped)
     def send_chat(self):
-        prompt=self.prompt.get(); model=self.model.get(); provider=self.provider.get(); key=None
-        if provider=='openai':
-            if not messagebox.askyesno('External processing','Send only this message to OpenAI API? No ARC state or tools are included. API usage may incur charges.'):return
-            key=simpledialog.askstring('OpenAI API credential','API key (not stored)',show='*')
-            if not key:return
+        if self.busy:return
+        prompt=self.prompt.get(); model=self.model.get(); provider=self.provider.get()
+        if provider!='ollama':
+            self.write(self.conversation,'Direct paid API chat is disabled in this desktop candidate; use an authorized local model.',True); return
         if not prompt or not model:return
         self.write(self.conversation,'You: '+prompt,True); self.prompt.delete(0,'end')
-        self.run(lambda:chat(provider,model,prompt,key),lambda answer:self.write(self.conversation,'Model: '+str(answer),True))
+        self.run(lambda:chat(provider,model,prompt),lambda answer:self.write(self.conversation,'Model: '+str(answer),True))
 
 
 def self_test(report):
