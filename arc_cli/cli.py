@@ -142,15 +142,36 @@ GENERIC_ALIASES = {
 def _read_session_file(raw_path: str) -> str:
     """Read an ARC session credential without accepting a world-readable file."""
     path = Path(raw_path).expanduser()
+    # Native session-file admission currently requires POSIX descriptor security.
+    # Do not substitute a Windows permission check that cannot verify its ACL.
+    if not all(hasattr(os, name) for name in ("getuid", "O_NOFOLLOW", "O_NONBLOCK")):
+        raise ValueError("secure session credential file admission unavailable on this platform")
+    fd = None
     try:
-        info = path.lstat()
+        # Open once, without following the final symlink or blocking on a FIFO.
+        # Validate and read the same descriptor, not a second pathname lookup.
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
             raise ValueError("session credential file must be an owner-only regular file")
-        token = path.read_text(encoding="utf-8").strip()
-    except OSError as exc:
-        raise ValueError(f"cannot read session credential file: {exc}") from exc
+        limit = 4096
+        if info.st_size > limit:
+            raise ValueError("session credential file exceeds size limit")
+        with os.fdopen(fd, "rb") as handle:
+            fd = None
+            raw = handle.read(limit + 1)
+        if len(raw) > limit:
+            raise ValueError("session credential file exceeds size limit")
+        token = raw.decode("utf-8").strip()
+    except (OSError, UnicodeError):
+        raise ValueError("cannot securely read session credential file") from None
+    finally:
+        if fd is not None:
+            os.close(fd)
     if not token:
         raise ValueError("session credential file is empty")
+    if any(ord(char) <= 32 or ord(char) >= 127 for char in token):
+        raise ValueError("session credential file contains invalid characters")
     return token
 
 
