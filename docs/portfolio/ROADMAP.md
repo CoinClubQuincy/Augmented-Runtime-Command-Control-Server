@@ -2,6 +2,7 @@
 
 | Area | Current source or fixture evidence | Remaining gate |
 | --- | --- | --- |
+| Command spine | 705 registered commands; [source capability audit](../reference/CAPABILITY-AUDIT.md) distinguishes repository handlers and executables from host-dependent providers. Counts are declarations and static source classification, not runtime verification. | Real host capability admission, portable providers and independent per-command evidence before operational acceptance |
 | Persistent fixture objectives | SQLite graph, checkpoints, independent worker and client tests | Integrate with native Factory/Library/dispatcher, restart supervision and cross-model handoffs |
 | Seven demonstrations | Deterministic virtual records, separate postconditions | Actual registered providers, physical files, immutable tests, failure feedback and independent receipts |
 | Desktop | Tkinter reference client, native local launcher | Tauri shell, graph canvas, installers, UX accessibility, native credential vault, full OS tests |

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Capability audit integrated from PR #3; restores relation routing and reconciles the generated inventory against the consolidated repository. Source classification is not runtime acceptance.
+
 - Explore Mode simulated guided tour integrated from PR #2; fixture-only, no client credential or execution authority. Combined desktop and simulation checks pending.
 
 - AIP 0.1 fixture runtime and shared protocol schemas, fixtures and conformance tools integrated from PR #4; consolidated runtime conformance and native provider acceptance remain pending.
