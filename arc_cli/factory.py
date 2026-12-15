@@ -71,8 +71,9 @@ def _safe_files(limit: int = 1200) -> Iterable[tuple[str, Path]]:
                     continue
                 if path.suffix.lower() not in TEXT_SUFFIXES: continue
                 try:
-                    if not path.is_file() or path.stat().st_size > 1_000_000: continue
-                except OSError: continue
+                    if path.is_symlink() or not path.is_file() or path.stat().st_size > 1_000_000: continue
+                    path.resolve(strict=True).relative_to(root)
+                except (OSError, ValueError): continue
                 count += 1
                 yield root_id, path
 
@@ -118,8 +119,19 @@ def _docker() -> dict[str, Any]:
         p = subprocess.run(["docker", "service", "ls", "--format", "{{.Name}} {{.Replicas}}"], capture_output=True, text=True, timeout=5)
         if p.returncode: return {"state": "unavailable", "error": p.stderr.strip()[:400]}
         rows = [line for line in p.stdout.splitlines() if line.strip()]
-        unhealthy = [r for r in rows if "/" in r and r.split()[-1].split("/")[0] != r.split()[-1].split("/")[-1]]
-        return {"state": "live", "services": len(rows), "unhealthy": unhealthy}
+        statuses = {}
+        unhealthy = []
+        for row in rows:
+            match = re.fullmatch(r"(\S+)\s+(\d+)/(\d+)", row.strip())
+            if not match or match.group(1) in statuses:
+                return {"state": "unavailable", "error": "ambiguous service listing"}
+            name, actual, desired = match.groups()
+            actual, desired = int(actual), int(desired)
+            statuses[name] = {"running": actual, "desired": desired}
+            if actual != desired or desired == 0:
+                unhealthy.append(row)
+        return {"state": "live", "services": len(rows), "unhealthy": unhealthy,
+                "service_status": statuses}
     except (OSError, subprocess.TimeoutExpired) as exc: return {"state": "unavailable", "error": str(exc)}
 
 
@@ -495,7 +507,7 @@ def data_plane_status(store: Any, args: list[str]) -> dict[str, Any]:
         snapshot = json.loads(path.read_text(encoding="utf-8"))
         generated = dt.datetime.fromisoformat(snapshot["generated_at"].replace("Z", "+00:00"))
         age = (dt.datetime.now(dt.timezone.utc) - generated).total_seconds()
-        state = "live" if age <= 120 else "stale"
+        state = "live" if 0 <= age <= 120 else "stale"
     except (OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
         return contract({"available": False, "sources": [], "error": str(exc),
                          "next": "verify arc-factory-graph.timer and its last journal entry"},
@@ -609,16 +621,36 @@ def broker(store: Any, actor: dict[str, Any], op: str, args: list[str]) -> dict[
         job=store.job(args[0])
         if not job: raise ValueError("unknown job")
         if job.get("assigned_to") == actor["id"]: raise PermissionError("independent verifier may not be the executing agent")
-        store.transition_job(args[0],{"claimed"},"verifying",actor["id"],args[1])
-        verifier,target=args[1].split(":",1) if ":" in args[1] else ("","")
-        evidence: dict[str, Any]; passed=False
-        if verifier=="data-source":
-            report=data_plane_status(store,[target]); rows=report.get("snapshot",{}).get("sources",[]); evidence={"source":target,"observation":rows[0] if rows else None}; passed=bool(rows) and rows[0].get("state") in {"live","cached"}
-        elif verifier=="swarm-service":
-            service=_docker(); evidence={"service":target,"observation":service}; passed=service.get("state")=="live" and target not in service.get("unhealthy",[])
-        else:
-            store.transition_job(args[0],{"verifying"},"claimed",actor["id"],"unsupported verifier")
+        verifier, sep, target = args[1].partition(":")
+        if not sep or verifier not in {"data-source", "swarm-service"} or not target or target != target.strip():
             raise ValueError("verifier must be data-source:ID or swarm-service:NAME")
+        if job.get("verification") != args[1]:
+            raise PermissionError("verification target differs from the recorded job requirement")
+        store.transition_job(args[0],{"claimed"},"verifying",actor["id"],args[1])
+        evidence: dict[str, Any] = {"target": target, "kind": verifier}
+        passed = False
+        try:
+            if verifier == "data-source":
+                report = data_plane_status(store, [target])
+                rows = report.get("snapshot", {}).get("sources", [])
+                age = report.get("age_seconds")
+                row = rows[0] if len(rows) == 1 and isinstance(rows[0], dict) else None
+                evidence.update(observation=row, age_seconds=age, freshness=report.get("freshness"))
+                passed = (report.get("available") is True and report.get("freshness") == "live"
+                          and type(age) in (int, float) and 0 <= age <= 120
+                          and row is not None and row.get("id") == target
+                          and row.get("state") == "live")
+            else:
+                service = _docker()
+                observed = service.get("service_status", {}).get(target)
+                evidence.update(observation=observed, source_state=service.get("state"))
+                passed = (service.get("state") == "live" and isinstance(observed, dict)
+                          and type(observed.get("running")) is int
+                          and type(observed.get("desired")) is int
+                          and observed["running"] == observed["desired"] > 0)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            evidence["probe_error"] = type(exc).__name__
+        evidence["verified_by"] = actor["id"]
         receipt=store.record_job_receipt(args[0],"independent-verification","verified" if passed else "failed",args[1],evidence)
         target_state="verified" if passed else "failed"
         return contract({"job":store.transition_job(args[0],{"verifying"},target_state,actor["id"],"independent verifier result"),"receipt":receipt,"verified":passed},[trust("arc-cli-ledger")])
