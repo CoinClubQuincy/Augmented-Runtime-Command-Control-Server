@@ -514,7 +514,7 @@ arc command show vm.destroy
 arc intent plan "list virtual machines"
 ```
 
-Consult [deployment boundaries](docs/portfolio/DEPLOYMENT.md), [transfer runbook](docs/TRANSFER-RUNBOOK.md), and [server coverage](docs/SERVER-COVERAGE.md) before actual installation. Use secure owner-only credential files where supported, not literal tokens in arguments. Never enable test identity overrides in production.
+Consult [deployment boundaries](docs/portfolio/DEPLOYMENT.md), [transfer runbook](docs/TRANSFER-RUNBOOK.md), and [server coverage](docs/SERVER-COVERAGE.md) before actual installation. Keep secrets in the [ARC Key Service](docs/KEY-SERVICE.md) (`arc-keys`), never in literal arguments, environment variables or plain files. Never enable test identity overrides in production.
 
 ## Examples and applications
 
@@ -568,7 +568,7 @@ The documentation generator maintains the consolidated context and capability in
 | Understand institutional planning | [Audit / plan / execute](docs/AUDIT-PLAN-EXECUTE.md), [Factory OS](docs/FACTORY-OS.md) |
 | Understand evidence collection | [Data plane](docs/FACTORY-DATA-PLANE.md), [evaluation](docs/LLM-EVALUATION.md) |
 | Explore knowledge and acquisition | [Library](docs/LIBRARY-OF-ALEXANDRIA.md) |
-| Review security | [Security](SECURITY.md), [security scan catalog](docs/SECURITY-SCAN-CATALOG.md) |
+| Review security | [Security](SECURITY.md), [key service](docs/KEY-SERVICE.md), [security scan catalog](docs/SECURITY-SCAN-CATALOG.md) |
 | Read historical engineering records | [Reconciliation](docs/RECONCILIATION.md), [server coverage](docs/SERVER-COVERAGE.md) |
 | Connect the NetRunner mobile client | [NetRunner overview](docs/NETRUNNER.md), [gateway](docs/NETRUNNER-GATEWAY.md), [Stella integration](docs/NETRUNNER-STELLA.md) |
 | Review unresolved capabilities | [Roadmap](docs/portfolio/ROADMAP.md) |
