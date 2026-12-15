@@ -77,6 +77,8 @@ class Desktop:
         self.status=tk.StringVar(value='Disconnected · fixture preview')
         ttk.Label(top,textvariable=self.status).pack(side='left',padx=20)
         for title,action in [('Start local demo',self.local),('Connect',self.remote),('Stop fixture runtime',self.stop)]: ttk.Button(top,text=title,command=action).pack(side='right',padx=3)
+        # Explore is a separate simulated window, without access to the runtime client.
+        ttk.Button(top,text='Explore ARC',command=self.explore).pack(side='right',padx=12)
         # CPAL-1.0 section 14 / Exhibit B: attribution is shown from launch and stays visible.
         credit=ttk.Frame(root,padding=(12,0,12,8)); credit.pack(side='bottom',fill='x')
         ttk.Label(credit,text=attribution.PHRASE,font=('TkDefaultFont',11,'bold')).pack(side='left')
@@ -102,6 +104,9 @@ class Desktop:
         self.details=tk.Text(right,wrap='word',width=32,state='disabled'); self.details.pack(fill='both',expand=True)
         ttk.Button(right,text='Approve exact plan',command=self.approve).pack(fill='x'); ttk.Button(right,text='Cancel objective',command=self.cancel).pack(fill='x'); ttk.Button(right,text='Inspect receipts',command=self.evidence).pack(fill='x')
         self.root.after(100,self.drain); self.root.after(1500,self.poll)
+    def explore(self):
+        from .portfolio_explore import open_window
+        open_window(self.root)
     def write(self,widget,text,append=False):
         widget.configure(state='normal');
         if not append: widget.delete('1.0','end')
