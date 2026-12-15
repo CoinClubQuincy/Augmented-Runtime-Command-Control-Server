@@ -16,7 +16,7 @@ from tkinter import ttk, filedialog, messagebox, simpledialog
 from .portfolio_api import new_token, read_token
 from .portfolio_client import Client, chat
 from .portfolio_graph import CATALOG
-from .portfolio_desktop_context import current_selection, approval_review
+from .portfolio_desktop_context import current_selection, approval_review, objective_projection, receipt_projection
 from . import attribution
 
 
@@ -93,13 +93,27 @@ class Desktop:
         self.provider=tk.StringVar(value='ollama'); ttk.Combobox(models,textvariable=self.provider,values=['ollama'],width=9,state='readonly').pack(side='left')
         self.model=ttk.Entry(models); self.model.pack(side='left',fill='x',expand=True); self.model.insert(0,'')
         self.prompt=ttk.Entry(center); self.prompt.pack(fill='x'); ttk.Button(center,text='Send chat message (no tools)',command=self.send_chat).pack(fill='x',pady=4)
-        ttk.Label(right,text='Graph / evidence').pack(anchor='w'); self.details=tk.Text(right,wrap='word',width=32,state='disabled'); self.details.pack(fill='both',expand=True)
+        ttk.Label(right,text='Graph / evidence').pack(anchor='w')
+        self.graph_view=ttk.Treeview(right,columns=('stage','dependency','state'),show='headings',height=7)
+        for column,label,width in [('stage','Stage',90),('dependency','Depends on',90),('state','State',155)]:
+            self.graph_view.heading(column,text=label); self.graph_view.column(column,width=width,minwidth=55)
+        self.graph_view.pack(fill='x',pady=4)
+        self.details=tk.Text(right,wrap='word',width=32,state='disabled'); self.details.pack(fill='both',expand=True)
         ttk.Button(right,text='Approve exact plan',command=self.approve).pack(fill='x'); ttk.Button(right,text='Cancel objective',command=self.cancel).pack(fill='x'); ttk.Button(right,text='Inspect receipts',command=self.evidence).pack(fill='x')
         self.root.after(100,self.drain); self.root.after(1500,self.poll)
     def write(self,widget,text,append=False):
         widget.configure(state='normal');
         if not append: widget.delete('1.0','end')
         widget.insert('end',text+'\n'); widget.see('end'); widget.configure(state='disabled')
+    def clear_graph(self):
+        for item in self.graph_view.get_children():self.graph_view.delete(item)
+    def show_graph(self,record):
+        self.clear_graph()
+        try: projection=objective_projection(record)
+        except ValueError as exc:
+            self.write(self.details,str(exc)); return False
+        for row in projection['rows']:self.graph_view.insert('','end',values=row)
+        return True
     def run(self,fn,callback):
         if self.busy:return
         self.busy=True
@@ -120,7 +134,7 @@ class Desktop:
         self.root.after(1500,self.poll)
     def connected(self,client):
         self.client=client; self.selected=None; self.current=None; self.evidence_view=False
-        self.ids=[]; self.listbox.delete(0,'end'); self.write(self.details,'Select an objective.')
+        self.ids=[]; self.listbox.delete(0,'end'); self.clear_graph(); self.write(self.details,'Select an objective.')
         self.status.set('Connected · fixture only'); self.refresh()
     def local(self):
         self.run(lambda:launch_local(default_state_directory()),self.connected)
@@ -147,8 +161,11 @@ class Desktop:
             if self.selected!=selected:return
             self.current=current_selection(client,self.client,selected,self.selected,current)
             if self.current and not self.evidence_view:
-                self.write(self.details,json.dumps({k:self.current[k] for k in ('status','cursor','plan_hash','plan','output')},indent=2))
-            elif not self.current and not self.evidence_view:
+                if self.show_graph(self.current):
+                    self.write(self.details,json.dumps({k:self.current[k] for k in ('status','cursor','plan_hash','plan','output')},indent=2))
+                else:self.current=None
+            elif not self.current:
+                self.clear_graph(); self.evidence_view=False
                 self.write(self.details,'Objective unavailable; no current plan is authorized.')
         self.run(collect,update)
     def choose(self,_event):
@@ -157,13 +174,17 @@ class Desktop:
             selected=self.ids[selection[0]]
             if selected==self.selected:return
             self.selected=selected; self.current=None; self.evidence_view=False
-            self.write(self.details,'Loading selected objective…'); self.refresh()
+            self.clear_graph(); self.write(self.details,'Loading selected objective…'); self.refresh()
     def submit(self):
         if not self.client:return
         name=self.demo.get()
         def created(result):
-            self.selected=result['run']; self.evidence_view=False; self.write(self.conversation,'Objective created: '+CATALOG[name][0]+'\nExecution waits for operator approval.',True); self.refresh()
-        self.run(lambda:self.client.submit(name),created)
+            if self.client is not client:return
+            self.selected=result['run']; self.current=None; self.evidence_view=False; self.clear_graph()
+            self.write(self.details,'Loading selected objective…')
+            self.write(self.conversation,'Objective created: '+CATALOG[name][0]+'\nExecution waits for operator approval.',True); self.refresh()
+        client=self.client
+        self.run(lambda:client.submit(name),created)
     def approve(self):
         if self.busy or not self.client:return
         client=self.client; selected=self.selected
@@ -175,22 +196,35 @@ class Desktop:
             if self.client is not client or self.selected!=selected or self.current is not r or self.busy:return
             self.run(lambda:client.approve(review['run'],review['plan_hash']),lambda _:self.refresh())
     def cancel(self):
-        if self.selected and messagebox.askyesno('Cancel objective','Cancel this fixture objective?'):
-            run=self.selected; self.run(lambda:self.client.cancel(run),lambda _:self.refresh())
+        if self.busy or not self.client or not self.selected:return
+        client=self.client; run=self.selected
+        if messagebox.askyesno('Cancel objective','Cancel this fixture objective?\nObjective: '+run):
+            if self.client is not client or self.selected!=run or self.busy:return
+            self.run(lambda:client.cancel(run),lambda _:self.refresh())
     def evidence(self):
         if self.selected and self.client and not self.busy:
             run=self.selected; client=self.client
             def display(rows):
                 if self.client is not client or self.selected!=run:return
-                self.evidence_view=True; self.write(self.details,json.dumps(rows,indent=2))
+                self.clear_graph()
+                try: receipts=receipt_projection(run,rows)
+                except ValueError as exc:
+                    self.evidence_view=False; self.write(self.details,str(exc)); return
+                self.evidence_view=True
+                self.write(self.details,'Fixture receipt chain checked locally. This is not independent outcome verification.\n'
+                           +str(len(receipts))+' receipts\n'+json.dumps(rows,indent=2))
             self.run(lambda:client.evidence(run),display)
     def stop(self):
-        if self.client and messagebox.askyesno('Stop runtime','Stop this fixture runtime? Queued work will wait until restarted.'):
+        if not self.client or self.busy:return
+        client=self.client
+        if messagebox.askyesno('Stop runtime','Stop this fixture runtime at '+client.url+'? Queued work will wait until restarted.'):
+            if self.client is not client or self.busy:return
             def stopped(_):
+                if self.client is not client:return
                 self.client=None; self.selected=None; self.current=None; self.evidence_view=False
-                self.ids=[]; self.listbox.delete(0,'end'); self.write(self.details,'Runtime disconnected.')
+                self.ids=[]; self.listbox.delete(0,'end'); self.clear_graph(); self.write(self.details,'Runtime disconnected.')
                 self.status.set('Disconnected · runtime stopped')
-            self.run(lambda:self.client.call('/v1/shutdown',{}),stopped)
+            self.run(lambda:client.call('/v1/shutdown',{}),stopped)
     def send_chat(self):
         if self.busy:return
         prompt=self.prompt.get(); model=self.model.get(); provider=self.provider.get()
