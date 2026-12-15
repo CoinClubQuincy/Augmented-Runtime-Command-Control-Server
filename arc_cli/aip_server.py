@@ -81,6 +81,9 @@ class AIPStore:
         problems = validate("objective-request", request)
         if problems:
             raise Refusal(400, "invalid", "; ".join(problems[:5]))
+        return self.store._transaction(lambda: self._submit_in_transaction(request))
+
+    def _submit_in_transaction(self, request: dict) -> tuple[int, dict]:
         row = self.db.execute("SELECT id, request FROM aip_objectives WHERE client_request_id=?", (request["client_request_id"],)).fetchone()
         if row:
             if row["request"] != canonical(request):
@@ -95,9 +98,16 @@ class AIPStore:
                        f"fixture.* capability ({', '.join('fixture.' + n for n in CATALOG)}); criteria {others or 'given'} need capabilities it does not have.")
         elif request.get("roles"):
             blocked = "This ARC runtime has the fixture profile and registers no intelligence or agent capabilities, so no role requirement can be filled."
+        elif request["authority"]["max_effect"] == "observe":
+            blocked = "The fixture capability records state and exceeds the requested observe-only authority."
+        elif request.get("start_condition") or request.get("scope") or any(
+                k in request.get("constraints", {}) for k in ("deadline", "budget")):
+            blocked = "The fixture profile cannot enforce the requested start condition, resource scope, deadline or budget."
+        elif any(set(c["check"]) - {"kind", "capability"} for c in request["acceptance"]):
+            blocked = "The fixture profile cannot verify additional acceptance predicates."
         oid = "ob-" + uuid4().hex
         if not blocked:
-            run = self.store.submit(fixtures[0])
+            run = self.store._submit_in_transaction(fixtures[0])
         self.db.execute("INSERT INTO aip_objectives(id,client_request_id,request,run,blocked,created) VALUES(?,?,?,?,?,?)",
                         (oid, request["client_request_id"], canonical(request), run, blocked, time.time()))
         return 201, self.objective(oid)
