@@ -8,7 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -51,6 +51,11 @@ class ProcurementStore:
         CREATE TABLE IF NOT EXISTS procurement_sources (
             source TEXT PRIMARY KEY, locator TEXT NOT NULL, last_run TEXT NOT NULL,
             coverage TEXT NOT NULL CHECK(coverage IN ('partial','complete','failed')));
+        CREATE TABLE IF NOT EXISTS procurement_complete_observations (
+            source TEXT PRIMARY KEY, observed_at TEXT NOT NULL,
+            FOREIGN KEY(source) REFERENCES procurement_sources(source));
+        INSERT OR IGNORE INTO procurement_complete_observations(source,observed_at)
+            SELECT source,last_run FROM procurement_sources WHERE coverage='complete';
         CREATE TABLE IF NOT EXISTS procurement_opportunities (
             source TEXT, external_id TEXT, revision TEXT, payload TEXT NOT NULL,
             observed_at TEXT NOT NULL, PRIMARY KEY(source,external_id,revision));
@@ -121,6 +126,9 @@ class ProcurementStore:
                                 (source,r['external_id'],revision,observed_at))
             self.db.execute('INSERT INTO procurement_sources VALUES (?,?,?,?) ON CONFLICT(source) DO UPDATE SET locator=excluded.locator,last_run=excluded.last_run,coverage=excluded.coverage',
                             (source,locator,observed_at,coverage))
+            if coverage == 'complete':
+                self.db.execute('''INSERT INTO procurement_complete_observations(source,observed_at) VALUES (?,?)
+                    ON CONFLICT(source) DO UPDATE SET observed_at=excluded.observed_at''', (source,observed_at))
             self.db.commit()
         except Exception:
             self.db.rollback(); raise
@@ -140,8 +148,8 @@ class ProcurementStore:
         c = json.loads(row[0])
         return c if c['verified'] and (c['expires'] is None or timestamp(c['expires']) > now) else None
 
-    def _prepare(self, tenant, source, external_id, now):
-        row = self.db.execute('''SELECT h.revision,o.payload FROM procurement_heads h
+    def _prepare(self, tenant, source, external_id, now, max_age):
+        row = self.db.execute('''SELECT h.revision,o.payload,h.observed_at FROM procurement_heads h
         JOIN procurement_opportunities o USING(source,external_id,revision)
         WHERE h.source=? AND h.external_id=?''',(source,external_id)).fetchone()
         if row is None: raise KeyError((source,external_id))
@@ -150,8 +158,16 @@ class ProcurementStore:
             blockers.append(dict(kind=kind,key=key,evidence=evidence))
         if not r['requirements_complete']: block('research','requirements_complete',r['source_url'])
         if timestamp(r['deadline']) <= now: block('closed','deadline',r['source_url'])
-        source_row = self.db.execute('SELECT coverage FROM procurement_sources WHERE source=?',(source,)).fetchone()
+        observed = timestamp(row[2])
+        source_row = self.db.execute('SELECT coverage,last_run FROM procurement_sources WHERE source=?',(source,)).fetchone()
+        complete = self.db.execute('SELECT observed_at FROM procurement_complete_observations WHERE source=?',(source,)).fetchone()
         if source_row[0]=='failed': block('research','source_unavailable',r['source_url'])
+        if observed > now or timestamp(source_row[1]) > now:
+            block('research','observation_after_evaluation',r['source_url'])
+        elif now-observed >= max_age:
+            block('research','opportunity_observation_expired',r['source_url'])
+        if complete and timestamp(complete[0]) > observed:
+            block('research','not_observed_in_complete_scan',r['source_url'])
         for req in r['requirements']:
             c = self._claim(tenant,req['key'],now)
             verdict = 'unknown' if c is None else ('pass' if match(c['value'],req['operator'],req['expected']) else 'fail')
@@ -165,22 +181,25 @@ class ProcurementStore:
             else: fields[field['id']]=dict(value=c['value'],evidence=c['evidence'])
         kinds={b['kind'] for b in blockers}
         state='closed' if 'closed' in kinds else 'ineligible' if 'ineligible' in kinds else 'needs_review' if blockers else 'prepared'
-        draft=dict(schema='arc.procurement-draft/v1',tenant=tenant,source=source,external_id=external_id,revision=rev,title=r['title'],deadline=r['deadline'],source_url=r['source_url'],state=state,assessments=assessments,fields=fields,blockers=blockers)
+        draft=dict(schema='arc.procurement-draft/v1',tenant=tenant,source=source,external_id=external_id,revision=rev,title=r['title'],deadline=r['deadline'],source_url=r['source_url'],observed_at=row[2],state=state,assessments=assessments,fields=fields,blockers=blockers)
         fp=digest(draft)
         self.db.execute('INSERT OR IGNORE INTO procurement_drafts VALUES (?,?,?,?,?,?)',(tenant,source,external_id,rev,fp,canonical(draft)))
         return dict(draft,fingerprint=fp)
 
-    def run(self, tenant: str, *, as_of: str | None=None):
-        """Reconcile all current opportunities; collapse founder exceptions across applications."""
+    def run(self, tenant: str, *, as_of: str | None=None, max_observation_age_days: int=7):
+        """Evaluate current records, not a historical snapshot. Freshness is caller-configurable."""
         self._identity(tenant)
+        if type(max_observation_age_days) is not int or not 1 <= max_observation_age_days <= 365:
+            raise ValueError('max_observation_age_days must be an integer in 1..365')
+        max_age = timedelta(days=max_observation_age_days)
         now=timestamp(as_of) if as_of else datetime.now(timezone.utc)
         self.db.execute('BEGIN IMMEDIATE')
         try:
             rows=self.db.execute('SELECT source,external_id FROM procurement_heads ORDER BY source,external_id').fetchall()
-            drafts=[self._prepare(tenant,r[0],r[1],now) for r in rows]
+            drafts=[self._prepare(tenant,r[0],r[1],now,max_age) for r in rows]
             queue={}
             for draft in drafts:
-                if draft['state'] in ('closed','ineligible'): continue
+                if draft['state'] in ('closed','ineligible') or any(b['kind']=='research' for b in draft['blockers']): continue
                 for b in draft['blockers']:
                     if b['kind'] not in ('fact','founder_action'): continue
                     key=(b['kind'],b['key']); entry=queue.setdefault(key,dict(kind=key[0],key=key[1],opportunities=[]))
