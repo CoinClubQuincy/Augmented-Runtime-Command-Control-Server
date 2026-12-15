@@ -1,0 +1,7 @@
+# Free People admission candidate
+
+Provider documentation, inspected 2026-12-15: https://monid.ai/lp/free-people-api lists four free routes with a 30-call daily per-route limit, but also advertises paid alternatives. https://monid.ai/blog/guides/linkedin-employee-search documents SFT role search with company/title/limit and a people array. The direct Ploid API is separate: https://ploid.com/documentation/api. Neither provider's advertised pricing establishes this user's actual entitlement.
+
+This candidate is stacked on shared quota PR #9. It implements an exact SFT role-search request envelope, shared workspace/endpoint allowance key, conservative local cap, no automatic retries or paid fallback, explicit reservation rather than execution, and evidence-preserving local exact-role qualification. It does not install a client, obtain credentials, contact a provider, send messages, persist personal records, or certify employment. Professional observations use a normalized internal contract, not guessed provider response fields. Fixtures are synthetic.
+
+Remaining acceptance: verify canonical workspace identity and reset window, provider-side zero-spend controls, authorization and data-use terms, schema and response mapping, exact provider charge receipts, runtime dispatch integration, other three advertised routes, direct Ploid entitlement, CRM integration and contact-enrichment fields. Do not call a paid scoring endpoint (including TypeSafe), substitute a paid fallback, or create new keys. No live execution is admitted until these gates are satisfied. 
