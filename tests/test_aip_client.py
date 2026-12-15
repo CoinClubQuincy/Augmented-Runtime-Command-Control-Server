@@ -348,6 +348,24 @@ class ViewModelRules(unittest.TestCase):
         self.assertFalse(row.terminal)
 
 
+class DesktopResourceTests(unittest.TestCase):
+    def test_frozen_validator_uses_bundled_schema_directory(self):
+        from unittest.mock import patch
+        import aip_validate
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(sys, "_MEIPASS", directory, create=True):
+                self.assertEqual(aip_validate.resource_root(),
+                                 Path(directory) / "interop" / "aip")
+
+    def test_non_advancing_event_cursor_is_refused(self):
+        from unittest.mock import patch
+        from arc_cli.aip_client import EventPage
+        client = AIPClient("http://127.0.0.1:8771", lambda: "")
+        with patch.object(client, "events", return_value=EventPage([{"seq": 1}], "same", [])):
+            with self.assertRaises(AIPError):
+                list(client.all_events("ob-test"))
+
+
 class DesktopScopeTests(unittest.TestCase):
     def test_reconnect_discards_all_previous_runtime_results(self):
         scope = desktop_model.DesktopScope()

@@ -289,7 +289,7 @@ class Desktop:
                         raise AIPError(0, "protocol", "event cursor did not advance")
                     seen_cursors.add(page.next)
                     after, seq = page.next, page.events[-1]["seq"] + 1
-                detail = (obj, after, known + new, gaps, client.artifacts(selected), client.evidence(selected))
+                detail = (obj, after, known + new, gaps, client.artifacts(selected), client.evidence(selected), bool(page.events))
             return objs, detail
         self._run(collect, self._refreshed, selection_bound=True,
                   failed=lambda: setattr(self, "inflight", False))
@@ -316,7 +316,7 @@ class Desktop:
             self._select_objective(sel[0])
             self.refresh()
 
-    def _show(self, obj, cursor, events, gaps, artifacts, evidence):
+    def _show(self, obj, cursor, events, gaps, artifacts, evidence, more_events=False):
         self.events[obj["id"]] = (cursor, events, gaps)
         row = desktop_model.objective_row(obj)
         lines = [obj["title"], f"State: {row.label}", f"Id: {obj['id']}", f"Acceptance digest: {obj['acceptance_digest']}",
@@ -326,6 +326,8 @@ class Desktop:
             lines += ["", "Blockers:"] + [f"  {b['kind']}: {b.get('detail', '')}" for b in obj["blockers"]]
         self._write(self.overview, "\n".join(lines))
         text = desktop_model.timeline(events)
+        if more_events:
+            text.insert(0, "History is still loading; more events may be available.")
         if gaps:
             text.insert(0, f"WARNING: the runtime's event sequence has gaps {gaps}; this history is incomplete.")
         self._write(self.timeline, "\n".join(text) or "No events yet.")

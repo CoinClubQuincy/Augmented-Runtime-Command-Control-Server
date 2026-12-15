@@ -15,7 +15,15 @@ import re
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+def resource_root() -> Path:
+    """The installed bundle stores schemas under its private resource root."""
+    frozen = getattr(sys, "_MEIPASS", None)
+    if frozen is not None:
+        return Path(frozen) / "interop" / "aip"
+    return Path(__file__).resolve().parent.parent
+
+
+ROOT = resource_root()
 SCHEMAS = ROOT / "schemas"
 ANNOTATIONS = {"$schema", "$id", "title", "description", "$defs"}
 KEYWORDS = {"$ref", "type", "properties", "required", "additionalProperties", "enum", "const", "pattern",

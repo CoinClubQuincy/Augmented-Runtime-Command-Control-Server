@@ -246,12 +246,17 @@ class AIPClient:
 
     def all_events(self, oid: str, page: int = 200) -> Iterator[EventPage]:
         after, seq = None, 1
-        while True:
+        seen = {after}
+        for _ in range(10000):
             got = self.events(oid, after, page, expect_seq=seq)
+            if got.events and got.next in seen:
+                raise AIPError(0, "protocol", "event cursor did not advance")
             yield got
-            if not got.events or got.next == after:
+            if not got.events:
                 return
+            seen.add(got.next)
             after, seq = got.next, got.events[-1]["seq"] + 1
+        raise AIPError(0, "protocol", "event pagination exceeded the traversal limit")
 
     def artifacts(self, oid: str) -> list[dict]:
         out = self._json("GET", f"{self._objective_path(oid)}/artifacts")
