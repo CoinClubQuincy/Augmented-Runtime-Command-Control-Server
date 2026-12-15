@@ -303,7 +303,7 @@ class StateStore:
 
     def register_agent(self, agent_id: str, kind: str, capabilities: list[str], budget: dict[str, Any]) -> dict[str, Any]:
         timestamp=_now()
-        with self.db: self.db.execute("INSERT INTO factory_agents VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,state='active',capabilities_json=excluded.capabilities_json,budget_json=excluded.budget_json,updated_at=excluded.updated_at", (agent_id,kind,"active",json.dumps(_redact(capabilities)),json.dumps(_redact(budget)),None,None,None,timestamp,timestamp))
+        with self.db: self.db.execute("INSERT INTO factory_agents VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,capabilities_json=excluded.capabilities_json,budget_json=excluded.budget_json,updated_at=excluded.updated_at WHERE factory_agents.state='active'", (agent_id,kind,"active",json.dumps(_redact(capabilities)),json.dumps(_redact(budget)),None,None,None,timestamp,timestamp))
         return self.agent(agent_id) or {}
     def agent(self, agent_id: str) -> dict[str, Any] | None:
         row=self.db.execute("SELECT * FROM factory_agents WHERE id=?",(agent_id,)).fetchone()
@@ -382,6 +382,21 @@ class StateStore:
             current=self.db.execute("SELECT state,assigned_to FROM factory_jobs WHERE id=?",(job_id,)).fetchone()
             if not current: raise ValueError("unknown job")
             if current["state"] not in expected: raise ValueError(f"job is {current['state']}; expected one of {sorted(expected)}")
+            if target == "running":
+                if current["assigned_to"] != actor:
+                    raise PermissionError("only the assigned worker may start a job")
+                agent = self.agent(actor)
+                if not agent or agent["state"] != "active":
+                    raise PermissionError("worker is not active")
+                if self.db.execute(
+                    "SELECT 1 FROM factory_halts WHERE scope IN ('factory','jobs') AND state='halted'"
+                ).fetchone():
+                    raise PermissionError("job execution is halted")
+                if self.db.execute(
+                    "SELECT 1 FROM factory_freezes WHERE (scope IN ('factory','jobs') OR scope=?) AND expires_at>?",
+                    (actor, _now()),
+                ).fetchone():
+                    raise PermissionError("job execution is frozen")
             self.db.execute("UPDATE factory_jobs SET state=?,updated_at=? WHERE id=?",(target,_now(),job_id))
             # Persist the state change and its evidence in the same transaction.
             payload = _redact({"job_id": job_id, "from": current["state"],
@@ -580,14 +595,15 @@ class StateStore:
             raise ValueError(f"approval is already {row['status']}")
         if actor["id"] == row["requested_by"] and os.environ.get("ARC_ALLOW_SELF_APPROVAL") != "1":
             raise PermissionError("requester and approver must be distinct identities")
+        now = _now()
         with self.db:
             changed = self.db.execute(
                 "UPDATE approvals SET status=?,decided_at=?,decided_by=?,reason=? "
-                "WHERE id=? AND status='pending'",
-                (decision, _now(), actor["id"], reason, approval_id),
+                "WHERE id=? AND status='pending' AND expires_at>?",
+                (decision, now, actor["id"], _redact(reason), approval_id, now),
             ).rowcount
         if changed != 1:
-            raise RuntimeError("approval changed concurrently")
+            raise PermissionError("approval expired or changed concurrently")
         return self.approval(approval_id) or {}
 
     def consume(self, approval_id: str, request_hash: str) -> dict[str, Any]:
@@ -602,11 +618,13 @@ class StateStore:
             raise PermissionError("approval has already been consumed")
         if row["expires_at"] and dt.datetime.fromisoformat(row["expires_at"]) <= dt.datetime.now(dt.timezone.utc):
             raise PermissionError("approval has expired")
+        now = _now()
         with self.db:
             changed = self.db.execute(
-                "UPDATE approvals SET consumed_at=? WHERE id=? AND consumed_at IS NULL",
-                (_now(), approval_id),
+                "UPDATE approvals SET consumed_at=? WHERE id=? AND consumed_at IS NULL "
+                "AND status='approved' AND request_hash=? AND expires_at>?",
+                (now, approval_id, request_hash, now),
             ).rowcount
         if changed != 1:
-            raise PermissionError("approval was consumed concurrently")
+            raise PermissionError("approval expired, changed, or was consumed concurrently")
         return row
