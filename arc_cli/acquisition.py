@@ -409,8 +409,12 @@ class AcquisitionManager:
         mount_options = mount.split()[3].split(",") if mount else []
         discoveries = {r["state"]: r["n"] for r in self.store.db.execute(
             "SELECT state,COUNT(*) n FROM acquisition_discoveries GROUP BY state")}
+        from .storage_governance import acquisition_capacity
+        physical = acquisition_capacity(self.vault, self.store.path.parent, 0)
+        logical_allowed = self.store.storage_status()["automatic_acquisition_allowed"]
         return {"counts": counts, "discoveries": discoveries, "recent": recent, "sources": self.sources()["count"],
-                "vault": str(self.vault), "automatic_allowed": self.store.storage_status()["automatic_acquisition_allowed"],
+                "vault": str(self.vault), "automatic_allowed": logical_allowed and physical["allowed"],
+                "logical_acquisition_allowed": logical_allowed, "physical_storage": physical,
                 "quarantine_mount": {"separate": bool(mount), "noexec": "noexec" in mount_options,
                                      "nosuid": "nosuid" in mount_options, "nodev": "nodev" in mount_options}}
 
@@ -517,6 +521,9 @@ class AcquisitionManager:
         source = self._source(source_id); policy = source["payload"]
         if not source["enabled"]: raise PermissionError("acquisition source is disabled")
         if not policy.get("feed_url"): raise ValueError("source has no continuous feed")
+        from .storage_governance import ACQUISITION_STATE_ALLOWANCE, require_capacity
+        require_capacity(self.store.path.parent,
+                         ACQUISITION_STATE_ALLOWANCE + 4 * int(policy["max_feed_bytes"]))
         raw, feed_receipt = self._fetch_feed(source)
         items = self._feed_items(raw, policy)
         from .integrity import classify_injected_content
@@ -628,12 +635,16 @@ class AcquisitionManager:
             row = db.execute("""SELECT * FROM acquisition_jobs WHERE state IN ('queued','retry')
               AND (not_before IS NULL OR not_before<=?) ORDER BY created_at,id LIMIT 1""", (utcnow(),)).fetchone()
             if not row: return {"claimed": False}
+            from .storage_governance import require_acquisition_capacity
+            require_acquisition_capacity(self.vault, self.store.path.parent, int(row["max_bytes"]))
             db.execute("UPDATE acquisition_jobs SET state='downloading',attempts=attempts+1,updated_at=?,revision=? WHERE id=?",
                        (utcnow(), rev, row["id"]))
             return {"claimed": True, "job": dict(row)}
         return self.store.mutate("acquisition.claim", context, apply)
 
     def _download(self, job: dict[str, Any], source: dict[str, Any]) -> dict[str, Any]:
+        from .storage_governance import require_acquisition_capacity
+        require_acquisition_capacity(self.vault, self.store.path.parent, int(job["max_bytes"]))
         policy = source["payload"]
         network = validate_url(job["url"], policy["allowed_hosts"])
         self.quarantine.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -799,13 +810,38 @@ class AcquisitionManager:
             return {"receipt_id": receipt_id, **receipt}
         return self.store.mutate("acquisition.fail", context, apply)
 
+    def _replay_acquisition(self, job: dict[str, Any], context: MutationContext) -> dict[str, Any]:
+        """Never repeat an external download when a claim was already committed."""
+        job_id = job["id"]
+        keys = (context.idempotency_key + ":finalize:" + job_id,
+                context.idempotency_key + ":fail:" + job_id)
+        rows = self.store.db.execute(
+            "SELECT idempotency_key,operation,result_json FROM idempotency WHERE idempotency_key IN (?,?)",
+            keys).fetchall()
+        if len(rows) != 1:
+            raise PermissionError("acquisition claim already recorded; reconcile unresolved outcome before retry")
+        row = rows[0]
+        expected_operation = "acquisition.finalize" if row["idempotency_key"] == keys[0] else "acquisition.fail"
+        result = json.loads(row["result_json"])
+        if (row["operation"] != expected_operation or result.get("operation") != expected_operation or
+                result.get("data", {}).get("job_id") != job_id):
+            raise PermissionError("acquisition replay receipt does not match claimed job")
+        return {**result, "idempotent_replay": True}
+
     def run_one(self, context: MutationContext) -> dict[str, Any]:
+        from .storage_governance import acquisition_lock
+        with acquisition_lock(self.vault, self.store.path.parent):
+            return self._run_one_locked(context)
+
+    def _run_one_locked(self, context: MutationContext) -> dict[str, Any]:
         storage = self.store.storage_status()
         if not storage["automatic_acquisition_allowed"]:
             raise PermissionError("automatic acquisition is stopped at 90% storage utilization")
         claim = self._claim(context)
         if not claim["data"]["claimed"]: return {"state": "idle", "claimed": False, "revision": claim["revision"]}
         job = claim["data"]["job"]
+        if claim["idempotent_replay"]:
+            return self._replay_acquisition(job, context)
         source = self._source(job["source_id"])
         category = storage["categories"][job["category"]]
         if category["used"] + int(job["max_bytes"]) > category["budget"]:
