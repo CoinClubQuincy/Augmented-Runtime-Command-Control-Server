@@ -94,5 +94,101 @@ class AcquisitionStorageAdmissionTests(unittest.TestCase):
         self.assertEqual(target.read_text(), 'preserve')
 
 
+class RealAcquisitionTransactionTests(unittest.TestCase):
+    """Exercise actual ARC transactions with synthetic sources; no network."""
+
+    def setUp(self):
+        from arc_cli.acquisition import AcquisitionManager
+        from arc_cli.library import LibraryStore, MutationContext
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.store = LibraryStore(str(self.root / 'library.sqlite3'))
+        self.addCleanup(self.store.close)
+        self.manager = AcquisitionManager(self.store, self.root / 'vault')
+        self.sequence = 0
+        self.context_class = MutationContext
+        env = patch.dict(os.environ, {'ARC_LIBRARY_EXPECTED_MOUNT': ''})
+        env.start()
+        self.addCleanup(env.stop)
+        probe = patch('arc_cli.storage_governance.inspect', return_value=sample())
+        probe.start()
+        self.addCleanup(probe.stop)
+        policy = {'name': 'synthetic fixture', 'source_type': 'catalog',
+                  'authority': 'fixture', 'allowed_hosts': ['example.org'],
+                  'license': 'fixture', 'category': 'knowledge', 'max_object_bytes': 4096}
+        self.manager.register_source('SRC-storage-fixture', policy,
+                                     self.context('acquisition.source.register', policy))
+        self.job = {'url': 'https://example.org/fixture', 'max_bytes': 4096}
+        self.manager.enqueue('ACQ-storage-fixture', 'SRC-storage-fixture',
+                             self.job, self.context('acquisition.enqueue', self.job))
+
+    def context(self, operation, payload):
+        self.sequence += 1
+        return self.context_class.for_payload(
+            'storage-fixture-' + str(self.sequence), self.store.revision,
+            operation, 'human:fixture', operation, payload)
+
+    def job_state(self):
+        row = self.store.db.execute(
+            'SELECT state,attempts FROM acquisition_jobs WHERE id=?',
+            ('ACQ-storage-fixture',)).fetchone()
+        return tuple(row)
+
+    def test_denied_claim_rolls_back_without_consuming_job(self):
+        def gate(vault, state, amount):
+            if amount:
+                raise PermissionError('fixture storage denial')
+            return {}
+        revision = self.store.revision
+        with patch('arc_cli.storage_governance.require_acquisition_capacity', side_effect=gate), \
+                patch.object(self.manager, '_download') as download:
+            with self.assertRaisesRegex(PermissionError, 'fixture storage denial'):
+                self.manager.run_one(self.context('acquisition.run', self.job))
+            download.assert_not_called()
+        self.assertEqual(self.job_state(), ('queued', 0))
+        self.assertEqual(self.store.revision, revision)
+        self.assertTrue(self.store.verify_chain()['valid'])
+
+    def test_successful_replay_returns_receipt_without_second_download(self):
+        import hashlib
+        outcome = {'ok': True, 'digest': 'sha256:' + hashlib.sha256(b'fixture').hexdigest(),
+                   'bytes': 7, 'path': str(self.root / 'vault' / 'fixture'),
+                   'media_type': 'text/plain', 'executable': False, 'disposition': 'vaulted',
+                   'network': {'host': 'example.org'}, 'final_url': self.job['url'],
+                   'scan': {'engine': 'fixture', 'exit': 0}}
+        context = self.context('acquisition.run', self.job)
+        with patch.object(self.manager, '_download', return_value=outcome) as download:
+            first = self.manager.run_one(context)
+            replay = self.manager.run_one(context)
+            download.assert_called_once()
+        self.assertTrue(replay['idempotent_replay'])
+        self.assertEqual(first['receipt_event'], replay['receipt_event'])
+        self.assertEqual(first['data'], replay['data'])
+        self.assertEqual(self.job_state(), ('complete', 1))
+        self.assertTrue(self.store.verify_chain()['valid'])
+
+    def test_failed_replay_returns_blocked_receipt_without_second_download(self):
+        context = self.context('acquisition.run', self.job)
+        with patch.object(self.manager, '_download', side_effect=OSError('fixture failure')) as download:
+            first = self.manager.run_one(context)
+            replay = self.manager.run_one(context)
+            download.assert_called_once()
+        self.assertTrue(replay['idempotent_replay'])
+        self.assertEqual(first['data'], replay['data'])
+        self.assertEqual(self.job_state(), ('blocked', 1))
+        self.assertTrue(self.store.verify_chain()['valid'])
+
+    def test_interrupted_claim_requires_reconciliation(self):
+        context = self.context('acquisition.run', self.job)
+        self.assertTrue(self.manager._claim(context)['data']['claimed'])
+        with patch.object(self.manager, '_download') as download:
+            with self.assertRaisesRegex(PermissionError, 'reconcile unresolved outcome'):
+                self.manager.run_one(context)
+            download.assert_not_called()
+        self.assertEqual(self.job_state(), ('downloading', 1))
+        self.assertTrue(self.store.verify_chain()['valid'])
+
+
 if __name__ == '__main__':
     unittest.main()

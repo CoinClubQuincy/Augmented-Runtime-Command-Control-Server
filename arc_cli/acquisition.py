@@ -810,6 +810,24 @@ class AcquisitionManager:
             return {"receipt_id": receipt_id, **receipt}
         return self.store.mutate("acquisition.fail", context, apply)
 
+    def _replay_acquisition(self, job: dict[str, Any], context: MutationContext) -> dict[str, Any]:
+        """Never repeat an external download when a claim was already committed."""
+        job_id = job["id"]
+        keys = (context.idempotency_key + ":finalize:" + job_id,
+                context.idempotency_key + ":fail:" + job_id)
+        rows = self.store.db.execute(
+            "SELECT idempotency_key,operation,result_json FROM idempotency WHERE idempotency_key IN (?,?)",
+            keys).fetchall()
+        if len(rows) != 1:
+            raise PermissionError("acquisition claim already recorded; reconcile unresolved outcome before retry")
+        row = rows[0]
+        expected_operation = "acquisition.finalize" if row["idempotency_key"] == keys[0] else "acquisition.fail"
+        result = json.loads(row["result_json"])
+        if (row["operation"] != expected_operation or result.get("operation") != expected_operation or
+                result.get("data", {}).get("job_id") != job_id):
+            raise PermissionError("acquisition replay receipt does not match claimed job")
+        return {**result, "idempotent_replay": True}
+
     def run_one(self, context: MutationContext) -> dict[str, Any]:
         from .storage_governance import acquisition_lock
         with acquisition_lock(self.vault, self.store.path.parent):
@@ -822,6 +840,8 @@ class AcquisitionManager:
         claim = self._claim(context)
         if not claim["data"]["claimed"]: return {"state": "idle", "claimed": False, "revision": claim["revision"]}
         job = claim["data"]["job"]
+        if claim["idempotent_replay"]:
+            return self._replay_acquisition(job, context)
         source = self._source(job["source_id"])
         category = storage["categories"][job["category"]]
         if category["used"] + int(job["max_bytes"]) > category["budget"]:
