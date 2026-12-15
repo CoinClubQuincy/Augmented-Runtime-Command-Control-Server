@@ -303,7 +303,7 @@ class StateStore:
 
     def register_agent(self, agent_id: str, kind: str, capabilities: list[str], budget: dict[str, Any]) -> dict[str, Any]:
         timestamp=_now()
-        with self.db: self.db.execute("INSERT INTO factory_agents VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,state='active',capabilities_json=excluded.capabilities_json,budget_json=excluded.budget_json,updated_at=excluded.updated_at", (agent_id,kind,"active",json.dumps(_redact(capabilities)),json.dumps(_redact(budget)),None,None,None,timestamp,timestamp))
+        with self.db: self.db.execute("INSERT INTO factory_agents VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,capabilities_json=excluded.capabilities_json,budget_json=excluded.budget_json,updated_at=excluded.updated_at WHERE factory_agents.state='active'", (agent_id,kind,"active",json.dumps(_redact(capabilities)),json.dumps(_redact(budget)),None,None,None,timestamp,timestamp))
         return self.agent(agent_id) or {}
     def agent(self, agent_id: str) -> dict[str, Any] | None:
         row=self.db.execute("SELECT * FROM factory_agents WHERE id=?",(agent_id,)).fetchone()
@@ -311,8 +311,14 @@ class StateStore:
         value=dict(row); value["capabilities"]=json.loads(value.pop("capabilities_json")); value["budget"]=json.loads(value.pop("budget_json")); return value
     def agents(self) -> list[dict[str, Any]]: return [self.agent(r[0]) for r in self.db.execute("SELECT id FROM factory_agents ORDER BY updated_at DESC").fetchall()]
     def heartbeat_agent(self, agent_id: str, task: str="") -> dict[str, Any]:
-        with self.db: changed=self.db.execute("UPDATE factory_agents SET state='active',current_task=?,last_heartbeat_at=?,updated_at=? WHERE id=?",(task or None,_now(),_now(),agent_id)).rowcount
-        if not changed: raise ValueError("unknown agent")
+        timestamp = _now()
+        with self.db:
+            changed = self.db.execute(
+                "UPDATE factory_agents SET current_task=?,last_heartbeat_at=?,updated_at=? "
+                "WHERE id=? AND state IN ('active','draining')",
+                (task or None, timestamp, timestamp, agent_id),
+            ).rowcount
+        if changed != 1: raise ValueError("agent unavailable or revoked")
         return self.agent(agent_id) or {}
     def set_agent_state(self, agent_id: str, state: str) -> dict[str, Any]:
         if state not in {"draining","revoked","active"}: raise ValueError("invalid agent state")
@@ -336,25 +342,69 @@ class StateStore:
         if not row:return None
         value=dict(row); value["inputs"]=json.loads(value.pop("input_json")); value["policy"]=json.loads(value.pop("policy_json")); value["handoff"]=json.loads(value.pop("handoff_json")); return value
     def assign_job(self, job_id: str, agent_id: str) -> dict[str, Any]:
-        agent=self.agent(agent_id)
-        if not agent or agent["state"]!="active": raise ValueError("agent is not active")
-        if self.db.execute("SELECT 1 FROM factory_halts WHERE scope IN ('factory','jobs') AND state='halted'").fetchone(): raise ValueError("job execution is halted")
-        frozen=self.db.execute("SELECT scope FROM factory_freezes WHERE (scope IN ('factory','jobs') OR scope=?) AND expires_at>?",(agent_id,_now())).fetchone()
-        if frozen: raise ValueError("job execution is frozen by maintenance policy")
-        active=self.db.execute("SELECT count(*) FROM factory_jobs WHERE assigned_to=? AND state IN ('assigned','running','claimed','verifying')",(agent_id,)).fetchone()[0]
-        if active >= int(agent["budget"].get("max_jobs",1)): raise ValueError("agent concurrent-job budget exhausted")
-        with self.db: changed=self.db.execute("UPDATE factory_jobs SET assigned_to=?,state='assigned',updated_at=? WHERE id=? AND state='queued'",(agent_id,_now(),job_id)).rowcount
-        if not changed: raise ValueError("job unavailable")
+        # Serialize policy checks and the assignment across independent processes.
+        # The write lock must precede reads of agent state and concurrent capacity.
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            agent = self.agent(agent_id)
+            if not agent or agent["state"] != "active":
+                raise ValueError("agent is not active")
+            if self.db.execute("SELECT 1 FROM factory_halts WHERE scope IN ('factory','jobs') AND state='halted'").fetchone():
+                raise ValueError("job execution is halted")
+            now = _now()
+            frozen = self.db.execute(
+                "SELECT scope FROM factory_freezes WHERE (scope IN ('factory','jobs') OR scope=?) AND expires_at>?",
+                (agent_id, now),
+            ).fetchone()
+            if frozen:
+                raise ValueError("job execution is frozen by maintenance policy")
+            active = self.db.execute(
+                "SELECT count(*) FROM factory_jobs WHERE assigned_to=? AND state IN ('assigned','running','claimed','verifying')",
+                (agent_id,),
+            ).fetchone()[0]
+            capacity = agent["budget"].get("max_jobs", 1)
+            if type(capacity) is not int or capacity < 0:
+                raise ValueError("invalid agent concurrent-job budget")
+            if active >= capacity:
+                raise ValueError("agent concurrent-job budget exhausted")
+            changed = self.db.execute(
+                "UPDATE factory_jobs SET assigned_to=?,state='assigned',updated_at=? WHERE id=? AND state='queued'",
+                (agent_id, now, job_id),
+            ).rowcount
+            if changed != 1:
+                raise ValueError("job unavailable")
         return self.job(job_id) or {}
     def transition_job(self, job_id: str, expected: set[str], target: str, actor: str, note: str="") -> dict[str, Any]:
         allowed={"queued","assigned","running","claimed","verifying","verified","failed","rolled-back"}
         if target not in allowed: raise ValueError("invalid job state")
         with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
             current=self.db.execute("SELECT state,assigned_to FROM factory_jobs WHERE id=?",(job_id,)).fetchone()
             if not current: raise ValueError("unknown job")
             if current["state"] not in expected: raise ValueError(f"job is {current['state']}; expected one of {sorted(expected)}")
+            if target == "running":
+                if current["assigned_to"] != actor:
+                    raise PermissionError("only the assigned worker may start a job")
+                agent = self.agent(actor)
+                if not agent or agent["state"] != "active":
+                    raise PermissionError("worker is not active")
+                if self.db.execute(
+                    "SELECT 1 FROM factory_halts WHERE scope IN ('factory','jobs') AND state='halted'"
+                ).fetchone():
+                    raise PermissionError("job execution is halted")
+                if self.db.execute(
+                    "SELECT 1 FROM factory_freezes WHERE (scope IN ('factory','jobs') OR scope=?) AND expires_at>?",
+                    (actor, _now()),
+                ).fetchone():
+                    raise PermissionError("job execution is frozen")
             self.db.execute("UPDATE factory_jobs SET state=?,updated_at=? WHERE id=?",(target,_now(),job_id))
-            self.event("job.transition",{"job_id":job_id,"from":current["state"],"to":target,"actor":actor,"note":note})
+            # Persist the state change and its evidence in the same transaction.
+            payload = _redact({"job_id": job_id, "from": current["state"],
+                               "to": target, "actor": actor, "note": note})
+            self.db.execute(
+                "INSERT INTO events(occurred_at,kind,request_id,payload_json) VALUES (?,?,?,?)",
+                (_now(), "job.transition", None, json.dumps(payload, separators=(",", ":"))),
+            )
         return self.job(job_id) or {}
     def record_job_receipt(self, job_id: str, kind: str, state: str, verifier: str, evidence: dict[str, Any]) -> dict[str, Any]:
         if not self.job(job_id): raise ValueError("unknown job")
@@ -388,8 +438,14 @@ class StateStore:
         with self.db:
             for row in rows:
                 result={"ok":False,"state":"interrupted","error":"reconciled after stale validation lease","evidence":[{"kind":"ledger-reconciliation","actor":actor}]}
-                self.db.execute("UPDATE requests SET state='interrupted',finished_at=?,result_json=? WHERE id=?",(_now(),json.dumps(result),row["id"]))
-                self.db.execute("INSERT INTO events(occurred_at,kind,request_id,payload_json) VALUES (?,?,?,?)",(_now(),"request.reconciled",row["id"],json.dumps({"actor":actor,"reason":"stale-validation","previous_state":"validating"})))
+                changed = self.db.execute(
+                    "UPDATE requests SET state='interrupted',finished_at=?,result_json=? "
+                    "WHERE id=? AND state='validating' AND created_at<?",
+                    (_now(), json.dumps(_redact(result)), row["id"], cutoff),
+                ).rowcount
+                if changed != 1:
+                    continue
+                self.db.execute("INSERT INTO events(occurred_at,kind,request_id,payload_json) VALUES (?,?,?,?)",(_now(),"request.reconciled",row["id"],json.dumps(_redact({"actor":actor,"reason":"stale-validation","previous_state":"validating"}))))
                 fixed.append(dict(row))
         return fixed
     def grant_capability(self, agent_id: str, job_id: str, capability: str, scope: str, minutes: int=30) -> dict[str, Any]:
@@ -406,8 +462,19 @@ class StateStore:
         if not row:return None
         value=dict(row);value["payload"]=json.loads(value.pop("payload_json"));return value
     def accept_handoff(self,hid: str,agent: str)->dict[str,Any]:
-        with self.db: changed=self.db.execute("UPDATE factory_handoffs SET to_agent=?,state='accepted',updated_at=? WHERE id=? AND state='offered'",(agent,_now(),hid)).rowcount
-        if not changed:raise ValueError("handoff unavailable")
+        # An addressed handoff is not a bearer capability. An unaddressed
+        # handoff remains claimable by an active registered worker only.
+        now = _now()
+        with self.db:
+            changed = self.db.execute(
+                "UPDATE factory_handoffs SET to_agent=?,state='accepted',updated_at=? "
+                "WHERE id=? AND state='offered' AND expires_at>? "
+                "AND (to_agent IS NULL OR to_agent=?) "
+                "AND EXISTS (SELECT 1 FROM factory_agents WHERE id=? AND state='active')",
+                (agent, now, hid, now, agent, agent),
+            ).rowcount
+        if changed != 1:
+            raise ValueError("handoff unavailable, expired or not addressed to an active agent")
         return self.handoff(hid) or {}
 
     def acquire_lock(self, resource: str, request_id: str, actor_id: str, ttl_seconds: int) -> None:
@@ -528,14 +595,15 @@ class StateStore:
             raise ValueError(f"approval is already {row['status']}")
         if actor["id"] == row["requested_by"] and os.environ.get("ARC_ALLOW_SELF_APPROVAL") != "1":
             raise PermissionError("requester and approver must be distinct identities")
+        now = _now()
         with self.db:
             changed = self.db.execute(
                 "UPDATE approvals SET status=?,decided_at=?,decided_by=?,reason=? "
-                "WHERE id=? AND status='pending'",
-                (decision, _now(), actor["id"], reason, approval_id),
+                "WHERE id=? AND status='pending' AND expires_at>?",
+                (decision, now, actor["id"], _redact(reason), approval_id, now),
             ).rowcount
         if changed != 1:
-            raise RuntimeError("approval changed concurrently")
+            raise PermissionError("approval expired or changed concurrently")
         return self.approval(approval_id) or {}
 
     def consume(self, approval_id: str, request_hash: str) -> dict[str, Any]:
@@ -550,11 +618,13 @@ class StateStore:
             raise PermissionError("approval has already been consumed")
         if row["expires_at"] and dt.datetime.fromisoformat(row["expires_at"]) <= dt.datetime.now(dt.timezone.utc):
             raise PermissionError("approval has expired")
+        now = _now()
         with self.db:
             changed = self.db.execute(
-                "UPDATE approvals SET consumed_at=? WHERE id=? AND consumed_at IS NULL",
-                (_now(), approval_id),
+                "UPDATE approvals SET consumed_at=? WHERE id=? AND consumed_at IS NULL "
+                "AND status='approved' AND request_hash=? AND expires_at>?",
+                (now, approval_id, request_hash, now),
             ).rowcount
         if changed != 1:
-            raise PermissionError("approval was consumed concurrently")
+            raise PermissionError("approval expired, changed, or was consumed concurrently")
         return row
