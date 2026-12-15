@@ -21,10 +21,12 @@ def _now() -> str:
 
 try:  # the universal, ever-expanding secret scrubber (works as package or standalone)
     from .redact import scrub_obj as _scrub_obj
+    from .provider_quota import FreeQuotaLedger, install_quota_schema
 except ImportError:
     import os as _os, sys as _sys
     _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
     from redact import scrub_obj as _scrub_obj
+    from provider_quota import FreeQuotaLedger, install_quota_schema
 
 
 def _redact(value: Any) -> Any:
@@ -184,7 +186,12 @@ class StateStore:
             CREATE TABLE IF NOT EXISTS factory_agent_events (id TEXT PRIMARY KEY, agent_id TEXT NOT NULL REFERENCES factory_agents(id), kind TEXT NOT NULL, payload_json TEXT NOT NULL, created_at TEXT NOT NULL);
             """
         )
+        install_quota_schema(self.db)
         self.db.commit()
+
+    def provider_quota(self) -> FreeQuotaLedger:
+        """Shared quota admission on ARC's existing transactional state database."""
+        return FreeQuotaLedger(self.db)
 
     def close(self) -> None:
         self.db.close()

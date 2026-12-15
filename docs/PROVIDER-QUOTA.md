@@ -1,0 +1,11 @@
+# Shared free-provider quota admission
+
+This component implements durable local admission for explicitly verified zero-cost API allowances using ARC's existing transactional StateStore. It is a building block, not a live provider integration or an external billing guarantee.
+
+An authorized adapter must obtain a fresh entitlement and usage contract, bind one canonical opaque scope to the actual shared provider account and quota group, and use the conservative local allocation for the exact verified reset window. The evidence digest references independently retained entitlement evidence. The adapter must independently validate the contract, credential, endpoint, authorization, commercial-use permissions, actual remaining allowance, and paid-fallback prevention; the ledger does not verify those facts from the provider.
+
+Call the StateStore provider_quota method, reserve one globally unique attempt before sending exactly one external request, then record success, failed or unknown. Denied reservations, duplicate attempt IDs, stale evidence, uncertain prices, nonzero prices, enabled paid fallback and overlapping reset windows prohibit sending. Never retry an ambiguous attempt. A failed or unknown attempt remains consumed, even if a particular provider offers refunds. Caps may tighten but never increase within a recorded window. Distinct API surfaces sharing one provider allowance must share the same scope.
+
+All cooperating workers must use the same authoritative state database and canonical quota scope; this component does not prevent out-of-band requests, enforce external account configuration, coordinate independently replicated databases, or authorize actions. No credential, contact record, secret, raw account identifier or provider response belongs in the public repository. Do not provision paid infrastructure or activate a provider from this component.
+
+Acceptance: prove persistence across state reopen, atomic shared usage under concurrent workers, duplicate suppression, rejection of unknown/paid access, cap tightening, verified reset windows, and rejection of conflicting terminal outcomes. Live adapter wiring, account reconciliation and independent cost verification remain separate operational gates.
