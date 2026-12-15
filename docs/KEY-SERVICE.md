@@ -74,3 +74,7 @@ The service protects secrets at rest and against exposure through the repository
 It does not protect against code already running as the ARC account, which can ask the protector just as ARC does. Keep that account's code paths few and reviewed.
 
 The audit chain makes edits to the log detectable. It is not tamper-proof against an attacker who can rewrite the whole file, so export it with other ARC receipts if you need independent retention.
+
+## Filesystem and diagnostic boundaries
+
+Initialization and later operations refuse symlinked vault and secrets directories and insecure existing POSIX permissions rather than silently changing them. Secret-record names must match the entire allowed pattern. Bounded reads reject oversized data instead of silently truncating it; POSIX special files and unsafe vault locks are refused. External protector stderr and exception details are not emitted, because they may contain sensitive input or output. This hardening is not a claim of protection from a compromised same-user process, a globally transactional key rotation protocol, or complete Windows ACL/reparse-point enforcement. Validate native protectors and concurrency on each supported platform before operational acceptance.

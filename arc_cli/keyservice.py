@@ -92,11 +92,13 @@ class Protector:
 
 
 def _run(argv: list[str], data: bytes | None = None) -> bytes:
-    proc = subprocess.run(argv, input=data, capture_output=True, timeout=30, check=False)
+    try:
+        proc = subprocess.run(argv, input=data, capture_output=True, timeout=30, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        raise KeyServiceError("credential protector could not complete the operation") from None
     if proc.returncode != 0:
-        # stderr of these tools never echoes the value; keep only the first line.
-        detail = proc.stderr.decode("utf-8", "replace").strip().splitlines()[:1]
-        raise KeyServiceError(f"{Path(argv[0]).name} failed ({proc.returncode}): {' '.join(detail)}")
+        # Protector output is untrusted and may contain secret material.
+        raise KeyServiceError(f"credential protector failed ({proc.returncode})")
     return proc.stdout
 
 
@@ -345,7 +347,10 @@ def _check_private_dir(path: Path) -> None:
 
 
 def _read_private(path: Path, limit: int | None = 4 * MAX_VALUE) -> bytes:
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    if path.is_symlink():
+        raise OSError("symbolic links are not allowed for key-service files")
+    flags = (os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+             | getattr(os, "O_NONBLOCK", 0))
     fd = os.open(path, flags)
     with os.fdopen(fd, "rb") as handle:
         info = os.fstat(handle.fileno())
@@ -353,7 +358,12 @@ def _read_private(path: Path, limit: int | None = 4 * MAX_VALUE) -> bytes:
             raise KeyServiceError(f"not a regular file: {path.name}")
         if os.name == "posix" and (info.st_mode & 0o077 or info.st_uid != os.getuid()):
             raise KeyServiceError(f"must be an owner-only file: {path.name}")
-        return handle.read() if limit is None else handle.read(limit)
+        if limit is None:
+            return handle.read()
+        value = handle.read(limit + 1)
+        if len(value) > limit:
+            raise KeyServiceError("key-service file exceeds the read limit")
+        return value
 
 
 def _write_private(path: Path, data: bytes) -> None:
@@ -377,6 +387,7 @@ class KeyService:
     def __init__(self, root: Path | None = None, protector: Protector | None = None):
         self.root = Path(root) if root else default_dir()
         _check_private_dir(self.root)
+        _check_private_dir(self.root / "secrets")
         self.config = json.loads(_read_private(self.root / VAULT_FILE))
         self.vault_id = self.config["vault_id"]
         self.protector = protector or PROTECTORS[self.config["protector"]](self.vault_id, self.config.get("params", {}))
@@ -391,8 +402,12 @@ class KeyService:
     def init(cls, root: Path | None = None, protector: str = "auto", params: dict | None = None,
              actor: str = "operator", _protector: Protector | None = None) -> "KeyService":
         root = Path(root) if root else default_dir()
-        if (root / VAULT_FILE).exists():
+        if root.exists() or root.is_symlink():
+            _check_private_dir(root)
+        if (root / VAULT_FILE).exists() or (root / VAULT_FILE).is_symlink():
             raise KeyServiceError(f"vault already initialized: {root}")
+        if (root / "secrets").exists() or (root / "secrets").is_symlink():
+            _check_private_dir(root / "secrets")
         name = _protector.name if _protector else (choose_protector() if protector == "auto" else protector)
         if name not in PROTECTORS and not _protector:
             raise KeyServiceError(f"unknown protector: {name}")
@@ -407,9 +422,9 @@ class KeyService:
             params.update(Passphrase.initial_params())
         root.parent.mkdir(parents=True, exist_ok=True)
         root.mkdir(mode=0o700, exist_ok=True)
-        if os.name == "posix":
-            os.chmod(root, 0o700)
+        _check_private_dir(root)
         (root / "secrets").mkdir(mode=0o700, exist_ok=True)
+        _check_private_dir(root / "secrets")
         config = {"format": 1, "vault_id": uuid.uuid4().hex[:16], "protector": name, "params": params, "created": _now()}
         _write_private(root / VAULT_FILE, json.dumps(config, indent=2).encode())
         service = cls(root, _protector)
@@ -420,9 +435,18 @@ class KeyService:
 
     @contextmanager
     def _locked(self) -> Iterator[None]:
+        _check_private_dir(self.root)
+        _check_private_dir(self.root / "secrets")
         lock = self.root / ".lock"
-        fd = os.open(lock, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        if lock.is_symlink():
+            raise KeyServiceError("symbolic links are not allowed for the vault lock")
+        fd = os.open(lock, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+                     | getattr(os, "O_NONBLOCK", 0), 0o600)
         try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or (os.name == "posix" and
+                    (info.st_mode & 0o077 or info.st_uid != os.getuid())):
+                raise KeyServiceError("vault lock must be an owner-only regular file")
             if os.name == "posix":
                 import fcntl
                 fcntl.flock(fd, fcntl.LOCK_EX)
@@ -464,22 +488,26 @@ class KeyService:
 
     @staticmethod
     def _check_name(name: str) -> None:
-        if not NAME.match(name):
+        if not isinstance(name, str) or not NAME.fullmatch(name):
             raise KeyServiceError("secret names are 1-64 characters: a-z 0-9 . _ - (starting with a letter or digit)")
 
     def _record_path(self, name: str) -> Path:
         self._check_name(name)
+        _check_private_dir(self.root)
+        _check_private_dir(self.root / "secrets")
         return self.root / "secrets" / f"{name}.json"
 
     def _record(self, name: str) -> dict | None:
         path = self._record_path(name)
-        return json.loads(_read_private(path)) if path.exists() else None
+        return json.loads(_read_private(path)) if path.exists() or path.is_symlink() else None
 
     @staticmethod
     def _ref(name: str, version: int) -> str:
         return f"arc.{name}.v{version}"
 
     def list(self) -> list[dict]:
+        _check_private_dir(self.root)
+        _check_private_dir(self.root / "secrets")
         out = []
         for path in sorted((self.root / "secrets").glob("*.json")):
             record = json.loads(_read_private(path))
