@@ -34,10 +34,17 @@ def build_server(client):
     return server
 
 
+def require_fixture_client(client):
+    health=client.health()
+    if not isinstance(health,dict) or health.get('profile')!='fixture-only' or health.get('role')!='client':
+        raise ValueError('MCP requires a fixture-only gateway and non-operator client credential')
+
+
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__); p.add_argument('--url',default='http://127.0.0.1:8769'); p.add_argument('--client-token-file',required=True); a=p.parse_args(argv)
     client=Client(a.url,read_token(a.client_token_file))
-    if client.health()['role']!='client': p.error('MCP requires a non-operator client credential')
+    try: require_fixture_client(client)
+    except ValueError as exc: p.error(str(exc))
     build_server(client).run(transport='stdio')
 
 
