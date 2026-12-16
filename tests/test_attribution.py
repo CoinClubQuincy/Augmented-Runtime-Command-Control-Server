@@ -28,10 +28,11 @@ class AttributionTests(unittest.TestCase):
         self.assertIn('license = {text = "CPAL-1.0"}', (ROOT / "pyproject.toml").read_text(encoding="utf-8"))
 
     def test_desktop_shows_attribution_at_launch(self):
-        source = (ROOT / "arc_cli" / "portfolio_desktop.py").read_text(encoding="utf-8")
-        self.assertIn("from . import attribution", source)
-        self.assertIn("text=attribution.PHRASE", source)
-        self.assertIn("attribution.URL", source)
+        for name in ("portfolio_desktop.py", "arc_desktop.py"):
+            source = (ROOT / "arc_cli" / name).read_text(encoding="utf-8")
+            self.assertRegex(source, r"from \. import (attribution|.*\battribution\b)", name)
+            self.assertIn("text=attribution.PHRASE", source, name)
+            self.assertIn("attribution.URL", source, name)
 
 
 if __name__ == "__main__":

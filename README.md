@@ -102,7 +102,7 @@ You do not need to operate ARC to understand it. If you only have two minutes, r
 ## Capabilities and maturity
 
 <!-- ARC:CAPABILITY-SUMMARY:BEGIN -->
-**Registry inventory: 704 commands** (50 experimental, 610 operational, 44 planned). See [generated registry inventory](docs/reference/CAPABILITIES.md).
+**Registry inventory: 705 commands** (50 experimental, 611 operational, 44 planned). See [generated registry inventory](docs/reference/CAPABILITIES.md).
 <!-- ARC:CAPABILITY-SUMMARY:END -->
 
 | Area | What the repository contains | What must still be verified |
@@ -468,7 +468,7 @@ An evaluator should be able to use an LLM to explain the architecture without co
 
 ## Desktop and AI connections
 
-ARC Desktop is intended to become the accessible entry point for people unfamiliar with terminals. The reference preview uses Python/Tkinter and a separate, authenticated fixture gateway. Its proposed production shell remains Tauri with a chat-first interface, objective list, graph canvas, capability catalog, knowledge and activity surfaces.
+ARC Desktop is intended to become the accessible entry point for people unfamiliar with terminals. Its AIP client, `python -m arc_cli.arc_desktop`, works with any AIP runtime and holds no runtime state of its own (docs/ARC-DESKTOP.md). The reference preview uses Python/Tkinter and a separate, authenticated fixture gateway. Its proposed production shell remains Tauri with a chat-first interface, objective list, graph canvas, capability catalog, knowledge and activity surfaces.
 
 ```bash
 python -m arc_cli.portfolio_desktop
@@ -505,7 +505,7 @@ arc command show vm.destroy
 arc intent plan "list virtual machines"
 ```
 
-Consult [deployment boundaries](docs/portfolio/DEPLOYMENT.md), [transfer runbook](docs/TRANSFER-RUNBOOK.md), and [server coverage](docs/SERVER-COVERAGE.md) before actual installation. Keep secrets in the [ARC Key Service](docs/KEY-SERVICE.md) (`arc-keys`), never in literal arguments, environment variables or plain files. Never enable test identity overrides in production.
+Consult [deployment boundaries](docs/portfolio/DEPLOYMENT.md), [transfer runbook](docs/TRANSFER-RUNBOOK.md), and [server coverage](docs/SERVER-COVERAGE.md) before actual installation. Keep secrets in the [ARC Key Service](docs/KEY-SERVICE.md) (`arc-keys`), served on a host by the [credential broker](docs/CREDENTIAL-BROKER.md), never in literal arguments, environment variables or plain files. Never enable test identity overrides in production.
 
 ## Examples and applications
 
@@ -559,7 +559,7 @@ The documentation generator maintains the consolidated context and capability in
 | Understand institutional planning | [Audit / plan / execute](docs/AUDIT-PLAN-EXECUTE.md), [Factory OS](docs/FACTORY-OS.md) |
 | Understand evidence collection | [Data plane](docs/FACTORY-DATA-PLANE.md), [evaluation](docs/LLM-EVALUATION.md) |
 | Explore knowledge and acquisition | [Library](docs/LIBRARY-OF-ALEXANDRIA.md) |
-| Review security | [Security](SECURITY.md), [key service](docs/KEY-SERVICE.md), [security scan catalog](docs/SECURITY-SCAN-CATALOG.md) |
+| Review security | [Security](SECURITY.md), [key service](docs/KEY-SERVICE.md), [credential broker](docs/CREDENTIAL-BROKER.md), [security gates](docs/SECURITY-GATES.md), [security scan catalog](docs/SECURITY-SCAN-CATALOG.md) |
 | Read historical engineering records | [Reconciliation](docs/RECONCILIATION.md), [server coverage](docs/SERVER-COVERAGE.md) |
 | Connect the NetRunner mobile client | [NetRunner overview](docs/NETRUNNER.md), [gateway](docs/NETRUNNER-GATEWAY.md), [Stella integration](docs/NETRUNNER-STELLA.md) |
 | Review unresolved capabilities | [Roadmap](docs/portfolio/ROADMAP.md) |

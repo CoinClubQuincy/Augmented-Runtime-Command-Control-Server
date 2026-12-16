@@ -36,7 +36,7 @@ arc-keys init
 ```
 
 ```bash
-arc-keys put gateway-token --generate 32 --purpose "NetRunner gateway bearer token"
+arc-keys put gateway-token --generate 32 --purpose "NetRunner gateway bearer token"   # 32 random bytes, stored base64url-encoded
 ```
 
 ```bash
@@ -55,6 +55,12 @@ arc-keys audit --verify
 - `get` writes to `--to-fd N`, to `--to-file PATH` (created owner-only, never overwritten), or to stdout only when stdout is not a terminal.
 - `rotate` makes a new version current and keeps exactly one previous version (`get --previous`) so in-flight readers can finish. The version before that is destroyed.
 - `revoke` destroys every version. The name can be reused later at a higher version number.
+  With the systemd-creds, Keychain, DPAPI and Secret Service protectors the sealing key or item is
+  destroyed too. With the passphrase protector (and AWS KMS) the sealing key outlives the record,
+  so a copy of the vault taken before the revocation can still be opened by someone who also has
+  the passphrase: after revoking because of a suspected leak, also move to a new vault
+  with a new passphrase (initialize it and put each remaining value again) and treat old vault
+  backups as holding the old value.
 - `import NAME --from-file PATH --remove-source` moves an existing owner-only secret file into the service. The source is removed only after the imported value reads back.
 - `status` reports the protector, whether the hardware or key store is available, the number of secrets and whether the audit chain is intact.
 
@@ -73,7 +79,7 @@ The service protects secrets at rest and against exposure through the repository
 
 It does not protect against code already running as the ARC account, which can ask the protector just as ARC does. Keep that account's code paths few and reviewed.
 
-The audit chain makes edits to the log detectable. It is not tamper-proof against an attacker who can rewrite the whole file, so export it with other ARC receipts if you need independent retention.
+The audit chain makes edits to the log detectable. On its own it cannot catch an attacker who rewrites the whole file and re-links every line, so anchor it: `arc-keys audit --checkpoint` prints the head of the chain (`arc-keys-checkpoint/v1:<vault>:<entries>:<hash>`). Keep checkpoints where the ARC account cannot write: another machine, a signed commit, a printout. `arc-keys audit --verify --anchor <checkpoint>` then fails if any entry up to that point was changed or removed. The credential broker's own decision log is HMAC-chained under a key only the broker holds.
 
 ## Filesystem and diagnostic boundaries
 

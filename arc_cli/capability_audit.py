@@ -27,6 +27,8 @@ import json
 import re
 import subprocess
 import sys
+
+from .procenv import child_env
 from collections import Counter
 from pathlib import Path
 
@@ -140,7 +142,8 @@ def audit() -> dict:
     registry = json.loads((ROOT / "arc_cli" / "registry.json").read_text(encoding="utf-8"))
     commands = registry["commands"]
     routes = _routes()
-    files = subprocess.run(["git", "ls-files"], cwd=ROOT, text=True, capture_output=True).stdout.split()
+    files = subprocess.run(["git", "ls-files"], cwd=ROOT, text=True, capture_output=True,
+                           env=child_env()).stdout.split()
     repo_files = set(files) | {f.split("/")[-1] for f in files if f.startswith(("bin/", "scripts/"))}
     tested = tested_ids(commands)
     rows = []

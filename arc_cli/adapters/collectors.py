@@ -15,6 +15,12 @@ import sqlite3
 import subprocess
 from pathlib import Path
 from typing import Any, Callable
+try:
+    from arc_cli.procenv import DOCKER_ENV, child_env
+except ImportError:  # run directly as a script
+    import sys as _sys
+    _sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    from arc_cli.procenv import DOCKER_ENV, child_env
 
 
 ROOT = Path("/srv/home-cloud/arc")
@@ -29,7 +35,8 @@ def now() -> str:
 
 def _run(argv: list[str], timeout: int = 5) -> tuple[int, str, str]:
     try:
-        p = subprocess.run(argv, text=True, capture_output=True, timeout=timeout)
+        p = subprocess.run(argv, text=True, capture_output=True, timeout=timeout,
+                           env=child_env((*DOCKER_ENV, "GH_CONFIG_DIR", "GH_HOST")))
         return p.returncode, p.stdout[:16_000], p.stderr[:1_000]
     except (OSError, subprocess.TimeoutExpired) as exc:
         return 127, "", str(exc)

@@ -3,12 +3,14 @@ from __future__ import annotations
 
 import argparse
 import hmac
+import time
+import threading
 import json
 import os
 from pathlib import Path
 import stat
 import subprocess
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMA = "netrunner.arc/v1"
@@ -46,6 +48,7 @@ def observe(capability: str, session_file: Path) -> dict:
     words = CAPABILITIES.get(capability)
     if words is None:
         raise ValueError("unsupported capability")
+    from arc_cli.procenv import child_env
     from arc_cli.registry import Registry
     registry = Registry.load(os.environ.get("ARC_REGISTRY"))
     command, rest = registry.match(list(words), "arc")
@@ -55,6 +58,7 @@ def observe(capability: str, session_file: Path) -> dict:
     proc = subprocess.run(
         [str(ROOT / "bin" / "arc"), "--json", "--verbose", "--session-file", str(session_file), *words],
         cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, timeout=20, check=False,
+        env=child_env(arc_config=True),
     )
     if len(proc.stdout) > MAX_RESPONSE:
         raise ValueError("response too large")
@@ -68,7 +72,62 @@ def observe(capability: str, session_file: Path) -> dict:
     return result
 
 
-def handler_for(token: str, session_file: Path, executor=observe, jobs=None):
+class TokenSource:
+    """The current gateway token, re-read at most every ``ttl`` seconds so a rotated token takes
+    effect without a restart. If the token cannot be read, nothing authenticates (fail closed)."""
+
+    def __init__(self, load, ttl: float = 5.0):
+        self.load, self.ttl = load, ttl
+        self.lock = threading.Lock()
+        self.value, self.at = None, float("-inf")
+
+    def __call__(self):
+        with self.lock:
+            if time.monotonic() - self.at >= self.ttl:
+                try:
+                    value = self.load()
+                    self.value = value if len(value) >= 32 and not any(c.isspace() for c in value) else None
+                except Exception:  # unreadable, revoked or broker down: authenticate nothing
+                    self.value = None
+                self.at = time.monotonic()
+            return self.value
+
+
+class BoundedServer(ThreadingHTTPServer):
+    """One thread per request, at most ``limit`` at once; extra connections get a quick 503,
+    so one slow observation cannot stall the gateway and many cannot exhaust the host."""
+
+    daemon_threads = True
+    limit = 8
+
+    def __init__(self, *args, **kwargs):
+        self.slots = threading.BoundedSemaphore(self.limit)
+        super().__init__(*args, **kwargs)
+
+    def process_request(self, request, client_address):
+        if not self.slots.acquire(blocking=False):
+            try:
+                request.sendall(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            except OSError:
+                pass
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self.slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.slots.release()
+
+
+def handler_for(token, session_file: Path, executor=observe, jobs=None):
+    current = token if callable(token) else (lambda: token)
+
     class Handler(BaseHTTPRequestHandler):
         def setup(self):
             self.request.settimeout(10)
@@ -89,7 +148,11 @@ def handler_for(token: str, session_file: Path, executor=observe, jobs=None):
 
         def authenticated(self):
             supplied = self.headers.get("Authorization", "")
-            return hmac.compare_digest(supplied.encode(), ("Bearer " + token).encode())
+            expected = current()
+            if not expected:
+                hmac.compare_digest(supplied.encode(), b"Bearer " + b"\0" * 32)
+                return False
+            return hmac.compare_digest(supplied.encode(), ("Bearer " + expected).encode())
 
         def do_GET(self):
             if not self.authenticated():
@@ -162,11 +225,14 @@ def main():
     parser.add_argument("--jobs-directory", type=Path, help="Optional private directory for durable observation jobs")
     args = parser.parse_args()
     if args.token_key:
+        from arc_cli.broker import host_keys
         from arc_cli.keyservice import KeyService
-        token = KeyService().get(args.token_key, actor="process:netrunner-gateway").decode("utf-8").strip()
+        keys = host_keys("netrunner-gateway") or KeyService()
+        load = lambda: keys.get(args.token_key, actor="process:netrunner-gateway").decode("utf-8").strip()  # noqa: E731
     else:
-        token = read_private(args.token_file)
-    if len(token) < 32 or any(c.isspace() for c in token):
+        load = lambda: read_private(args.token_file)  # noqa: E731
+    token = TokenSource(load)
+    if token() is None:
         parser.error("gateway token must be at least 32 non-whitespace characters")
     read_private(args.session_file)
     jobs = None
@@ -174,7 +240,7 @@ def main():
         from .jobs import ObservationJobs
         jobs = ObservationJobs(args.jobs_directory, observe, args.session_file)
     try:
-        with HTTPServer(("127.0.0.1", args.port), handler_for(token, args.session_file, jobs=jobs)) as server:
+        with BoundedServer(("127.0.0.1", args.port), handler_for(token, args.session_file, jobs=jobs)) as server:
             server.serve_forever()
     finally:
         if jobs is not None:

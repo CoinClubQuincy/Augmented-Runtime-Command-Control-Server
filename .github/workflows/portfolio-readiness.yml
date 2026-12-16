@@ -36,6 +36,9 @@ jobs:
       - run: python -m unittest discover -s tests -v
       - name: Key service against real systemd-creds
         run: sudo -E env ARC_KEYS_LIVE_SYSTEMD=1 "$(command -v python)" -m unittest tests.test_keyservice.SystemdCredsLiveTests -v
+      - name: Credential broker isolation across real accounts
+        if: matrix.python == '3.12'
+        run: sudo -E env ARC_BROKER_LIVE=1 "$(command -v python)" -m unittest tests.test_broker_live -v
 
   isolated-portfolio:
     timeout-minutes: 5
@@ -94,6 +97,9 @@ jobs:
         run: xvfb-run -a python -m arc_cli.portfolio_explore --check
       - if: runner.os != 'Linux'
         run: python -m arc_cli.portfolio_explore --check
+      - name: Scan build output before upload (fails closed)
+        shell: bash
+        run: python tools/secret_scan.py --artifacts dist/ARC-Desktop-*.zip dist/ARC-Desktop-*.tar.gz
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ARC-Desktop-${{ runner.os }}

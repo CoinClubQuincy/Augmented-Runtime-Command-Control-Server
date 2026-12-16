@@ -111,7 +111,7 @@ You do not need to operate ARC to understand it. If you only have two minutes, r
 ## Capabilities and maturity
 
 <!-- ARC:CAPABILITY-SUMMARY:BEGIN -->
-**Registry inventory: 704 commands** (50 experimental, 610 operational, 44 planned). See [generated registry inventory](docs/reference/CAPABILITIES.md).
+**Registry inventory: 705 commands** (50 experimental, 611 operational, 44 planned). See [generated registry inventory](docs/reference/CAPABILITIES.md).
 <!-- ARC:CAPABILITY-SUMMARY:END -->
 
 | Area | What the repository contains | What must still be verified |
@@ -477,7 +477,7 @@ An evaluator should be able to use an LLM to explain the architecture without co
 
 ## Desktop and AI connections
 
-ARC Desktop is intended to become the accessible entry point for people unfamiliar with terminals. The reference preview uses Python/Tkinter and a separate, authenticated fixture gateway. Its proposed production shell remains Tauri with a chat-first interface, objective list, graph canvas, capability catalog, knowledge and activity surfaces.
+ARC Desktop is intended to become the accessible entry point for people unfamiliar with terminals. Its AIP client, `python -m arc_cli.arc_desktop`, works with any AIP runtime and holds no runtime state of its own (docs/ARC-DESKTOP.md). The reference preview uses Python/Tkinter and a separate, authenticated fixture gateway. Its proposed production shell remains Tauri with a chat-first interface, objective list, graph canvas, capability catalog, knowledge and activity surfaces.
 
 ```bash
 python -m arc_cli.portfolio_desktop
@@ -514,7 +514,7 @@ arc command show vm.destroy
 arc intent plan "list virtual machines"
 ```
 
-Consult [deployment boundaries](docs/portfolio/DEPLOYMENT.md), [transfer runbook](docs/TRANSFER-RUNBOOK.md), and [server coverage](docs/SERVER-COVERAGE.md) before actual installation. Keep secrets in the [ARC Key Service](docs/KEY-SERVICE.md) (`arc-keys`), never in literal arguments, environment variables or plain files. Never enable test identity overrides in production.
+Consult [deployment boundaries](docs/portfolio/DEPLOYMENT.md), [transfer runbook](docs/TRANSFER-RUNBOOK.md), and [server coverage](docs/SERVER-COVERAGE.md) before actual installation. Keep secrets in the [ARC Key Service](docs/KEY-SERVICE.md) (`arc-keys`), served on a host by the [credential broker](docs/CREDENTIAL-BROKER.md), never in literal arguments, environment variables or plain files. Never enable test identity overrides in production.
 
 ## Examples and applications
 
@@ -568,7 +568,7 @@ The documentation generator maintains the consolidated context and capability in
 | Understand institutional planning | [Audit / plan / execute](docs/AUDIT-PLAN-EXECUTE.md), [Factory OS](docs/FACTORY-OS.md) |
 | Understand evidence collection | [Data plane](docs/FACTORY-DATA-PLANE.md), [evaluation](docs/LLM-EVALUATION.md) |
 | Explore knowledge and acquisition | [Library](docs/LIBRARY-OF-ALEXANDRIA.md) |
-| Review security | [Security](SECURITY.md), [key service](docs/KEY-SERVICE.md), [security scan catalog](docs/SECURITY-SCAN-CATALOG.md) |
+| Review security | [Security](SECURITY.md), [key service](docs/KEY-SERVICE.md), [credential broker](docs/CREDENTIAL-BROKER.md), [security gates](docs/SECURITY-GATES.md), [security scan catalog](docs/SECURITY-SCAN-CATALOG.md) |
 | Read historical engineering records | [Reconciliation](docs/RECONCILIATION.md), [server coverage](docs/SERVER-COVERAGE.md) |
 | Connect the NetRunner mobile client | [NetRunner overview](docs/NETRUNNER.md), [gateway](docs/NETRUNNER-GATEWAY.md), [Stella integration](docs/NETRUNNER-STELLA.md) |
 | Review unresolved capabilities | [Roadmap](docs/portfolio/ROADMAP.md) |
@@ -948,7 +948,7 @@ The fixture gateway is a separate local-only evaluator, not a production gateway
 | MCP | Optional fixture-only SDK adapter | SDK protocol verification, native capability access, permission-scoped remote service |
 | Continuous objectives | Fixture worker | Persistent recurrence, event triggers, leases, budgets, pause/resume, retries, notifications and scheduling |
 | Macro graph | Documented objective-to-capability ontology and deterministic fixture loop | Dynamic planning, cross-domain capability composition and bounded feedback through native authority |
-| Generic interoperability (AIP 0.1) | `arc_cli/aip_server.py` serves the Augmentation Interop Protocol (`interop/aip/`) over the fixture graph: the shared conformance suite passes 21/21 with no skips, and NetRunner's generic client verified an objective against it with no ARC-specific code | `native` profile over real registered capabilities; the macro graph's correction stage; TLS and token issuance for remote clients; `netrunner_gateway` retired once every client uses AIP |
+| Generic interoperability (AIP 0.1) | `arc_cli/aip_server.py` serves the Augmentation Interop Protocol (`interop/aip/`) over the fixture graph: the shared conformance suite passes 21/21 with no skips, and NetRunner's generic client verified an objective against it with no ARC-specific code | `native` profile over real registered capabilities; the macro graph's correction stage; TLS for remote clients (per-client scoped, expiring, revocable tokens are in place); `netrunner_gateway` retired once every client uses AIP |
 | Provider neutrality (doctrine principles 1–3) | No provider is required: the fixture profile uses none, and model adapters are optional | Provider registry by role, skills and constraints (cost, privacy, context); selection never by provider name; mid-objective provider handoff |
 | Security | Existing policy and integrity source; fixture negative tests | Public exposure review, full secret-history scan, dependency audit, independent adversarial testing |
 | Public release | CPAL-1.0 license with required attribution, docs and source on `main`; CI on `main` | Clean machine tests, full secret-history scan, reviewed release notes and a verified tagged release |
@@ -1493,9 +1493,9 @@ Closing a client differs from shutting down the runtime host. No local execution
 Generated from `arc_cli/registry.json`; do not edit manually. Registry classification is not independent runtime verification.
 
 Schema: `arc.registry/v3`
-Registry Git blob: `e571b05a80be77afeb2446c1d8e307d5f31dd57b`
+Registry Git blob: `c097917539f64ed05aa550d65c8acce15f602693`
 
-Commands: **704** (50 experimental, 610 operational, 44 planned).
+Commands: **705** (50 experimental, 611 operational, 44 planned).
 
 | Command ID | Command | Domain | Effect | Maturity |
 | --- | --- | --- | --- | --- |
@@ -1699,6 +1699,7 @@ Commands: **704** (50 experimental, 610 operational, 44 planned).
 | factory.audit.full | audit full | governance | observe | operational |
 | factory.briefing | briefing | governance | observe | operational |
 | factory.broker.capability-grant | broker capability-grant | governance | record | operational |
+| factory.broker.capability-revoke | broker capability-revoke | governance | record | operational |
 | factory.broker.handoff-accept | broker handoff-accept | governance | record | operational |
 | factory.broker.handoff-create | broker handoff-create | governance | record | operational |
 | factory.broker.job-assign | broker job-assign | governance | mutate | operational |

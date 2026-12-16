@@ -1,4 +1,5 @@
 import io
+import hashlib
 import json
 import os
 import secrets
@@ -174,6 +175,42 @@ class KeyServiceTests(unittest.TestCase):
             os.close(read)
 
 
+class KeyServiceReviewFixTests(KeyServiceTests):
+    """Regressions for the 2026-12-06 runtime review of the key service."""
+
+    def test_revoked_key_is_never_recreated_implicitly(self):
+        self.svc.get_or_create("k", "purpose")
+        self.svc.revoke("k")
+        with self.assertRaises(KeyServiceError):
+            self.svc.get_or_create("k", "purpose")
+
+    def test_rotation_keeps_both_versions_when_sealing_fails(self):
+        self.svc.put("t", b"one")
+        self.svc.rotate("t", b"two")
+        real = self.protector.seal
+        self.protector.seal = lambda ref, value: (_ for _ in ()).throw(KeyServiceError("sealing failed"))
+        with self.assertRaises(KeyServiceError):
+            self.svc.rotate("t", b"three")
+        self.protector.seal = real
+        self.assertEqual(b"two", self.svc.get("t"))
+        self.assertEqual(b"one", self.svc.get("t", previous=True))
+
+    def test_concurrent_reads_keep_the_audit_chain_intact(self):
+        import threading
+        self.svc.put("t", b"value")
+        threads = [threading.Thread(target=lambda: [self.reopen().get("t") for _ in range(20)]) for _ in range(4)]
+        for th in threads: th.start()
+        for th in threads: th.join()
+        self.assertEqual((True, 82), self.svc.verify_audit()[:1] + (len(self.svc.audit_entries()),))
+
+    def test_generated_values_are_printable_tokens(self):
+        from arc_cli.keyservice import _value_from_stdin
+        value = _value_from_stdin(type("A", (), {"generate": 32})())
+        self.assertGreaterEqual(len(value), 43)
+        value.decode("ascii")
+        self.assertRegex(value.decode(), r"^[A-Za-z0-9_-]+$")
+
+
 class LibraryKeyServiceTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -190,6 +227,13 @@ class LibraryKeyServiceTests(unittest.TestCase):
         reopened = LibraryStore(str(self.db), keys=self.keys)
         self.addCleanup(reopened.close)
         self.assertEqual(store._key, reopened._key)
+
+    def test_revoked_library_key_does_not_return_from_the_legacy_file(self):
+        LibraryStore(str(self.db)).close()  # leaves the legacy file key
+        LibraryStore(str(self.db), keys=self.keys).close()  # imports it
+        self.keys.revoke("library-signing-key")
+        with self.assertRaises(LibrarySigningKeyError):
+            LibraryStore(str(self.db), keys=self.keys)
 
     def test_existing_file_key_is_carried_into_the_service(self):
         LibraryStore(str(self.db)).close()
@@ -236,6 +280,39 @@ class PassphraseProtectorTests(unittest.TestCase):
             with_passphrase(b"wrong passphrase!!", lambda: KeyService(root).get("t"))
 
 
+class PassphraseCredentialTests(unittest.TestCase):
+    """A service gets its passphrase from systemd's credentials directory, never from a variable."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.dir = Path(temp.name)
+        self.file = self.dir / "arc-keys-passphrase"
+        self.file.write_bytes(b"sealed-random-passphrase\n")
+        os.chmod(self.file, 0o400)
+
+    def read(self):
+        env = {"CREDENTIALS_DIRECTORY": str(self.dir)}
+        with patch.dict(os.environ, env), patch.dict(os.environ, {}, clear=False) as e:
+            e.pop("ARC_KEYS_PASSPHRASE_FD", None)
+            return keyservice.Passphrase._read_passphrase("unused: ")
+
+    def test_read_from_credentials_directory(self):
+        self.assertEqual(self.read(), b"sealed-random-passphrase")
+
+    @unittest.skipUnless(os.name == "posix", "file modes")
+    def test_refused_when_other_accounts_can_read_it(self):
+        os.chmod(self.file, 0o404)
+        with self.assertRaises(KeyServiceError):
+            self.read()
+
+    def test_short_value_refused(self):
+        os.chmod(self.file, 0o600)
+        self.file.write_bytes(b"short\n")
+        with self.assertRaises(KeyServiceError):
+            self.read()
+
+
 @unittest.skipUnless(os.environ.get("ARC_KEYS_LIVE_SYSTEMD") == "1" and keyservice.SystemdCreds.available()[0],
                      "live systemd-creds check (CI runs it as root on Linux)")
 class SystemdCredsLiveTests(unittest.TestCase):
@@ -262,3 +339,76 @@ class DPAPIProtectorTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(os.name == "posix", "POSIX ownership")
+class VaultDirectoryTests(unittest.TestCase):
+    """The vault and its secrets folder are never reached through a planted symlink."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.dir = Path(temp.name)
+
+    def test_init_refuses_a_symlinked_vault_without_changing_its_target(self):
+        target = self.dir / "elsewhere"
+        target.mkdir(mode=0o755)
+        link = self.dir / "vault"
+        link.symlink_to(target)
+        with self.assertRaises(keyservice.KeyServiceError):
+            keyservice.KeyService.init(link, "passphrase", _protector=MemoryProtector())
+        self.assertEqual(target.stat().st_mode & 0o777, 0o755)
+
+    def test_open_refuses_a_symlinked_secrets_folder(self):
+        root = self.dir / "vault"
+        keyservice.KeyService.init(root, "passphrase", _protector=MemoryProtector())
+        elsewhere = self.dir / "elsewhere"
+        elsewhere.mkdir(mode=0o700)
+        (root / "secrets").rmdir()
+        (root / "secrets").symlink_to(elsewhere)
+        with self.assertRaises(keyservice.KeyServiceError):
+            keyservice.KeyService(root, MemoryProtector())
+
+
+class AuditCheckpointTests(unittest.TestCase):
+    """A checkpoint kept elsewhere detects a rewritten or truncated audit history."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name) / "vault"
+        self.svc = keyservice.KeyService.init(self.root, "passphrase", _protector=MemoryProtector())
+        self.svc.put("alpha", b"one", "test")
+
+    def test_intact_history_verifies_against_an_old_checkpoint(self):
+        anchor = self.svc.checkpoint()
+        self.svc.put("beta", b"two", "test")
+        self.assertTrue(self.svc.verify_audit(anchor)[0])
+
+    def test_rewritten_history_fails_even_when_rechained(self):
+        anchor = self.svc.checkpoint()
+        path = self.root / keyservice.AUDIT_FILE
+        entries = [json.loads(l) for l in path.read_bytes().splitlines()]
+        entries[-1]["actor"] = "someone-else"
+        prev, out = keyservice.GENESIS, []
+        for e in entries:  # an attacker with write access re-links the whole chain
+            e["prev"] = prev
+            line = json.dumps(e, sort_keys=True, separators=(",", ":")).encode()
+            out.append(line)
+            prev = hashlib.sha256(line).hexdigest()
+        path.write_bytes(b"\n".join(out) + b"\n")
+        self.assertTrue(self.svc.verify_audit()[0], "an unanchored chain cannot see this")
+        self.assertFalse(self.svc.verify_audit(anchor)[0])
+
+    def test_truncated_history_fails(self):
+        self.svc.put("beta", b"two", "test")
+        anchor = self.svc.checkpoint()
+        path = self.root / keyservice.AUDIT_FILE
+        lines = path.read_bytes().splitlines()
+        path.write_bytes(b"\n".join(lines[:-1]) + b"\n")
+        self.assertFalse(self.svc.verify_audit(anchor)[0])
+
+    def test_checkpoint_from_another_vault_is_refused(self):
+        other = keyservice.KeyService.init(self.root.parent / "other", "passphrase", _protector=MemoryProtector())
+        with self.assertRaises(keyservice.KeyServiceError):
+            self.svc.verify_audit(other.checkpoint())

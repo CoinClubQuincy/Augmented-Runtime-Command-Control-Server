@@ -15,6 +15,7 @@ import subprocess
 from pathlib import Path
 from typing import Any, Iterable
 from .planner import rank_intent
+from .procenv import DOCKER_ENV, child_env
 
 
 SCHEMA = "arc.factory/v1"
@@ -108,7 +109,7 @@ def cited_search(query: str, limit: int = 50) -> dict[str, Any]:
 def _seat_status() -> dict[str, Any]:
     command = [str(_arc_bin() / "arc-seat"), "status"]
     try:
-        p = subprocess.run(command, capture_output=True, text=True, timeout=3)
+        p = subprocess.run(command, capture_output=True, text=True, timeout=3, env=child_env(arc_config=True))
         return {"state": "live" if p.returncode == 0 else "unavailable", "text": (p.stdout or p.stderr).strip()}
     except (OSError, subprocess.TimeoutExpired) as exc:
         return {"state": "unavailable", "error": str(exc)}
@@ -116,7 +117,8 @@ def _seat_status() -> dict[str, Any]:
 
 def _docker() -> dict[str, Any]:
     try:
-        p = subprocess.run(["docker", "service", "ls", "--format", "{{.Name}} {{.Replicas}}"], capture_output=True, text=True, timeout=5)
+        p = subprocess.run(["docker", "service", "ls", "--format", "{{.Name}} {{.Replicas}}"], capture_output=True, text=True, timeout=5,
+                           env=child_env(DOCKER_ENV))
         if p.returncode: return {"state": "unavailable", "error": p.stderr.strip()[:400]}
         rows = [line for line in p.stdout.splitlines() if line.strip()]
         statuses = {}
@@ -610,11 +612,13 @@ def broker(store: Any, actor: dict[str, Any], op: str, args: list[str]) -> dict[
         if len(args)!=1: raise ValueError("usage: broker job-start <JOB-ID>")
         job=store.job(args[0])
         if not job or job.get("assigned_to") != actor["id"]: raise PermissionError("only the assigned agent may start this job")
+        if not store.active_capability(actor["id"],job): raise PermissionError("no active capability grant covers this job")
         return contract({"job":store.transition_job(args[0],{"assigned"},"running",actor["id"],"execution started")},[trust("arc-cli-ledger")])
     if op=="job-claim":
         if len(args)<2: raise ValueError("usage: broker job-claim <JOB-ID> <bounded outcome note>")
         job=store.job(args[0])
         if not job or job.get("assigned_to") != actor["id"]: raise PermissionError("only the assigned agent may claim this job")
+        if not store.active_capability(actor["id"],job): raise PermissionError("the capability grant for this job expired or was revoked")
         return contract({"job":store.transition_job(args[0],{"running"},"claimed",actor["id"]," ".join(args[1:]))},[trust("arc-cli-ledger")])
     if op=="job-verify":
         if len(args)!=2: raise ValueError("usage: broker job-verify <JOB-ID> <data-source:ID|swarm-service:NAME>")
@@ -663,8 +667,13 @@ def broker(store: Any, actor: dict[str, Any], op: str, args: list[str]) -> dict[
         if not job: raise ValueError("unknown job")
         return contract({"job":job,"receipts":store.job_receipts(args[0]),"closure_allowed":job["state"]=="verified"},[trust("arc-cli-ledger")])
     if op=="capability-grant":
-        if len(args)<4: raise ValueError("usage: broker capability-grant <agent> <job> <capability> <scope>")
+        if len(args)<4: raise ValueError("usage: broker capability-grant <agent> <job|*> <capability> <scope>")
+        if args[0]==actor["id"]: raise PermissionError("an agent may not grant itself a capability")
+        if args[1]=="*": args=[args[0],"",*args[2:]]
         return contract({"grant":store.grant_capability(args[0],args[1],args[2]," ".join(args[3:]))},[trust("arc-cli-ledger")])
+    if op=="capability-revoke":
+        if len(args)!=1: raise ValueError("usage: broker capability-revoke <CAP-ID>")
+        return contract({"capability":store.revoke_capability(args[0],actor["id"])},[trust("arc-cli-ledger")])
     if op=="handoff-create":
         if len(args)<3: raise ValueError("usage: broker handoff-create <job> <to-agent> <note>")
         return contract({"handoff":store.create_handoff(args[0],actor["id"],args[1],{"note":" ".join(args[2:]),"actor":actor})},[trust("arc-cli-ledger")])

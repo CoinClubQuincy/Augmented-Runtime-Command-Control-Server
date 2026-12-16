@@ -33,7 +33,7 @@ class AIPSubmissionBoundaryTests(unittest.TestCase):
         def call(_):
             other = AIPStore(self.path)
             try:
-                return other.submit(req)
+                return other.submit(req, "fixture-client")
             finally:
                 other.close()
 
@@ -49,23 +49,23 @@ class AIPSubmissionBoundaryTests(unittest.TestCase):
         self.store.db.execute("""CREATE TRIGGER fail_objective BEFORE INSERT ON aip_objectives
             BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END""")
         with self.assertRaises(sqlite3.IntegrityError):
-            self.store.submit(request())
+            self.store.submit(request(), "fixture-client")
         for table in ("runs", "events", "aip_objectives"):
             self.assertEqual(self.count(table), 0)
 
     def test_request_id_conflict_does_not_create_run(self):
         req = request()
-        self.store.submit(req)
+        self.store.submit(req, "fixture-client")
         req["title"] = "Changed request"
         with self.assertRaises(Refusal) as err:
-            self.store.submit(req)
+            self.store.submit(req, "fixture-client")
         self.assertEqual(err.exception.status, 409)
         self.assertEqual(self.count("runs"), 1)
 
     def test_observe_only_cannot_run_record_capability(self):
         req = request()
         req["authority"]["max_effect"] = "observe"
-        status, obj = self.store.submit(req)
+        status, obj = self.store.submit(req, "fixture-client")
         self.assertEqual(status, 201)
         self.assertEqual(obj["state"], "blocked")
         self.assertEqual(self.count("runs"), 0)
@@ -80,13 +80,13 @@ class AIPSubmissionBoundaryTests(unittest.TestCase):
             req = request()
             req["client_request_id"] += str(i)
             req.update(fields)
-            self.assertEqual(self.store.submit(req)[1]["state"], "blocked")
+            self.assertEqual(self.store.submit(req, "fixture-client")[1]["state"], "blocked")
         self.assertEqual(self.count("runs"), 0)
 
     def test_unverified_acceptance_predicate_blocks(self):
         req = request()
         req["acceptance"][0]["check"]["expect"] = {"arbitrary": "condition"}
-        self.assertEqual(self.store.submit(req)[1]["state"], "blocked")
+        self.assertEqual(self.store.submit(req, "fixture-client")[1]["state"], "blocked")
         self.assertEqual(self.count("runs"), 0)
 
     def test_existing_fixture_submission_still_works(self):

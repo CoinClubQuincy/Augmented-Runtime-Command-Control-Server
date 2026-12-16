@@ -30,6 +30,7 @@ from .library import (
     EPISTEMIC_STATES, SCHEMA, STORAGE_BUDGET, TOTAL_STORAGE_BUDGET,
     LibraryStore, MutationContext, canonical, digest, utcnow,
 )
+from .procenv import child_env
 
 SOURCE_ID = re.compile(r"SRC-[A-Za-z0-9._:-]+$")
 JOB_ID = re.compile(r"ACQ-[A-Za-z0-9._:-]+$")
@@ -674,7 +675,8 @@ class AcquisitionManager:
             if expected and value != SHA256.fullmatch(expected).group(1): raise ValueError("download digest does not match expected digest")
             scanner = os.environ.get("ARC_LIBRARY_SCANNER", shutil.which("clamscan") or "")
             if not scanner: raise RuntimeError("malware scanner unavailable; object remains quarantined")
-            scan = subprocess.run([scanner, "--no-summary", str(part)], text=True, capture_output=True, timeout=600)
+            scan = subprocess.run([scanner, "--no-summary", str(part)], text=True, capture_output=True, timeout=600,
+                                  env=child_env())
             scan_evidence = {"engine": Path(scanner).name, "exit": scan.returncode,
                              "output_digest": "sha256:" + hashlib.sha256((scan.stdout + scan.stderr).encode()).hexdigest()}
             if scan.returncode == 1: raise PermissionError("malware scanner reported an infected object")

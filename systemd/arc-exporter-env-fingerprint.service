@@ -15,3 +15,6 @@ ProtectHome=true
 ProtectSystem=strict
 RestrictAddressFamilies=AF_UNIX
 ReadOnlyPaths=/etc/arc/arc-exporter.env
+StateDirectory=arc-integrity
+StateDirectoryMode=0700
+UMask=0077

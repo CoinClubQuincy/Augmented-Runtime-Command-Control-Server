@@ -17,12 +17,14 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from .procenv import DOCKER_ENV, child_env
 from .registry import Command, Registry
 from .planner import rank_intent
 from .policy import authorize, request_hash
 from .state import LockConflict, StateStore
 from .library import library_builtin
 from .factory import agent_control as factory_agent_control, audit_full as factory_audit_full, briefing as factory_briefing, broker as factory_broker, change_preview, cited_search, command_score as factory_command_score, compile_plan as factory_compile_plan, context_packet as factory_context_packet, data_plane_status as factory_data_plane_status, digest as factory_digest, evaluation as factory_evaluation, evidence as factory_evidence, guide as factory_guide, halt_control as factory_halt_control, impact as factory_impact, incident as factory_incident, onboarding as factory_onboarding, orchestration_status as factory_orchestration_status, overview as factory_overview, ownership as factory_ownership, palette as factory_palette, plan_view as factory_plan_view, policy_control as factory_policy_control, policy_test as factory_policy_test, reconcile_ledger as factory_reconcile_ledger, replay as factory_replay, schedule_recommendation as factory_schedule_recommendation, self_audit as factory_self_audit, share as factory_share, simulate as factory_simulate, trace as factory_trace, why as factory_why, work_offer as factory_work_offer, work_take as factory_work_take
+from .privlog import append_jsonl, error_text
 
 
 def _active_seats(actor_id: str) -> list[str]:
@@ -41,9 +43,39 @@ def _active_seats(actor_id: str) -> list[str]:
     return held
 
 
+COMMAND_ACCOUNT_FILE = Path("/etc/arc/command-account")
+
+
+def _os_account() -> str:
+    """The account this process really runs as: from the uid, never from $USER."""
+    try:
+        import pwd
+        return pwd.getpwuid(os.getuid()).pw_name
+    except (ImportError, KeyError, AttributeError):
+        import getpass
+        return getpass.getuser()
+
+
+def _command_account() -> str | None:
+    """The one account that holds the sovereign command role without a session. It is named in a
+    root-owned file that no other account can write; without that file no account holds it."""
+    try:
+        st = COMMAND_ACCOUNT_FILE.lstat()
+    except OSError:
+        return None
+    import stat as _stat
+    if not _stat.S_ISREG(st.st_mode) or st.st_uid != 0 or st.st_mode & 0o022:
+        return None
+    name = COMMAND_ACCOUNT_FILE.read_text().strip()
+    return name or None
+
+
 def identity(session_token: str | None = None, store: StateStore | None = None) -> dict[str, Any]:
-    user = os.environ.get("USER", "unknown")
-    trust_env = os.environ.get("ARC_TRUST_ENV_IDENTITY") == "1"
+    user = _os_account()
+    sovereign = user == _command_account()
+    # Only the sovereign account may assert another identity through the environment (tests,
+    # delegated tooling). For any other account these variables are ignored.
+    trust_env = sovereign and os.environ.get("ARC_TRUST_ENV_IDENTITY") == "1"
     token = session_token or os.environ.get("ARC_SESSION_TOKEN")
     resolved = None
     owns_store = False
@@ -60,8 +92,8 @@ def identity(session_token: str | None = None, store: StateStore | None = None) 
         os.environ.get("ARC_ACTOR", f"human:{user}") if trust_env else f"human:{user}"
     )
     role = resolved["role"] if resolved else (
-        os.environ.get("ARC_ROLE", "command" if user == "q" else "human") if trust_env else
-        ("command" if user == "q" else "human")
+        os.environ.get("ARC_ROLE", "command" if sovereign else "human") if trust_env else
+        ("command" if sovereign else "human")
     )
     seats = _active_seats(actor_id)
     if trust_env and os.environ.get("ARC_SEAT"):
@@ -120,9 +152,20 @@ def _bounded_path(reg: Registry, root_id: str, relative: str = ".") -> tuple[Pat
         rel_parts = resolved.relative_to(root).parts
     except ValueError as exc:
         raise PermissionError("path escapes registered root") from exc
-    if any(fnmatch.fnmatch(part.lower(), pattern.lower()) for part in rel_parts for pattern in denied):
+    if _denied(candidate.relative_to(root).parts, root_spec):
         raise PermissionError("path matches a protected-name boundary")
     return resolved, root_spec
+
+
+# Never readable through any root, whatever its own deny list says: credential and key material.
+SECRET_NAMES = ("secrets", "keys", "sessions", ".ssh", ".gnupg", ".aws", ".env", ".env.*", "*.key", "*.pem",
+                "*.p12", "*.pfx", "*.token", "*.session", "*.signing-key", "*.credentials", "credentials",
+                "id_rsa*", "id_ecdsa*", "id_ed25519*", "*.kdbx", "audit.jsonl")
+
+
+def _denied(rel_parts: tuple[str, ...], root_spec: dict[str, Any]) -> bool:
+    patterns = [p.lower() for p in (*SECRET_NAMES, *root_spec.get("deny", []))]
+    return any(fnmatch.fnmatch(part.lower(), pattern) for part in rel_parts for pattern in patterns)
 
 
 def _text_file(path: Path, limit: int = 262_144) -> str:
@@ -282,7 +325,7 @@ def endpoint_operation(name: str, reg: Registry, args: list[str]) -> dict[str, A
                     "content_type": response.headers.get("Content-Type"), "sample_bytes": len(body)}
     except (urllib.error.URLError, TimeoutError) as exc:
         return {"id": item["id"], "url": item["url"], "reachable": False,
-                "latency_ms": round((time.monotonic()-started)*1000), "error": str(exc)}
+                "latency_ms": round((time.monotonic()-started)*1000), "error": error_text(exc)}
 
 
 def available(cmd: Command) -> tuple[bool, str]:
@@ -317,7 +360,7 @@ def _run_head(argv: list[str], timeout: int = 4) -> str:
         p = subprocess.run(argv, text=True, capture_output=True, timeout=timeout, env=provider_env())
         return (p.stdout or p.stderr).strip()[:4000]
     except (OSError, subprocess.TimeoutExpired) as exc:
-        return f"unavailable: {exc}"
+        return f"unavailable: {error_text(exc)}"
 
 
 def _run_result(argv: list[str], timeout: int = 8, success_codes: tuple[int, ...] = (0,)) -> dict[str, Any]:
@@ -326,15 +369,29 @@ def _run_result(argv: list[str], timeout: int = 8, success_codes: tuple[int, ...
         return {"ok": p.returncode in success_codes, "returncode": p.returncode,
                 "stdout": p.stdout, "stderr": p.stderr}
     except (OSError, subprocess.TimeoutExpired) as exc:
-        return {"ok": False, "returncode": None, "stdout": "", "stderr": str(exc)}
+        return {"ok": False, "returncode": None, "stdout": "", "stderr": error_text(exc)}
 
 
-def provider_env() -> dict[str, str]:
-    env = os.environ.copy()
-    for key in ("ARC_SESSION_TOKEN", "ARC_TRUST_ENV_IDENTITY", "ARC_ALLOW_SELF_APPROVAL",
-                "ARC_ACTOR", "ARC_ROLE", "ARC_SEAT"):
-        env.pop(key, None)
-    return env
+# Local tool selectors the read-only probes need (docker, systemctl --user, git).
+PROBE_ENV = (*DOCKER_ENV, "DBUS_SESSION_BUS_ADDRESS")
+
+
+def provider_env(declared: tuple[str, ...] | list[str] = (),
+                 inject: dict[str, str] | None = None) -> dict[str, str]:
+    """Environment for a registered provider or probe: base names, ARC's own
+    configuration pointers and the names the registry entry declares. Never the
+    caller's credentials or identity switches (see procenv)."""
+    return child_env((*PROBE_ENV, *declared), arc_config=True, inject=inject)
+
+
+def command_env(cmd: Command) -> dict[str, str]:
+    """A registered command's environment, with the credentials it declares in
+    ``secrets`` fetched now from the credential broker (or the account's key
+    service where the host runs no broker) and passed only to this child."""
+    from .broker import brokered_environment
+    secrets_map = cmd.raw.get("secrets") or {}
+    inject = brokered_environment(cmd.raw.get("workload", "arc"), secrets_map) if secrets_map else None
+    return provider_env(cmd.raw.get("env", ()), inject)
 
 
 def dependency_report(reg: Registry, versions: bool = True) -> list[dict[str, Any]]:
@@ -1099,13 +1156,7 @@ def builtin(name: str, reg: Registry, args: list[str], store: StateStore | None 
 
 
 def audit_event(rec: dict[str, Any]) -> None:
-    path = Path(os.environ.get("ARC_CLI_EVENTS", "/srv/home-cloud/arc/cli-events.jsonl"))
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(rec, separators=(",", ":")) + "\n")
-    except OSError:
-        pass
+    append_jsonl(os.environ.get("ARC_CLI_EVENTS", "/srv/home-cloud/arc/cli-events.jsonl"), rec)
 
 
 def dispatch(cmd: Command, args: list[str], reg: Registry, dry_run: bool, assume_yes: bool,
@@ -1195,7 +1246,7 @@ def dispatch(cmd: Command, args: list[str], reg: Registry, dry_run: bool, assume
                 if nested_rc: result["error"] = nested.get("error")
         elif cmd.provider == "builtin" and cmd.operation in {"repo.task.check", "repo.task.run"}:
             p = subprocess.run(argv, text=True, capture_output=True,
-                               timeout=int(cmd.raw.get("timeout", 3600)), env=provider_env())
+                               timeout=int(cmd.raw.get("timeout", 3600)), env=command_env(cmd))
             result["data"] = {"argv": argv, "stdout": p.stdout[-100_000:], "stderr": p.stderr[-100_000:]}
             if p.returncode not in cmd.raw.get("success_codes", [0]):
                 raise RuntimeError(f"registered repository task exited {p.returncode}")
@@ -1211,7 +1262,7 @@ def dispatch(cmd: Command, args: list[str], reg: Registry, dry_run: bool, assume
             capture = json_mode or cmd.raw.get("capture", False)
             p = subprocess.run(argv, text=True, capture_output=capture,
                                cwd=expand(cmd.raw["cwd"]) if cmd.raw.get("cwd") else None,
-                               timeout=int(cmd.raw.get("timeout", 600)), env=provider_env())
+                               timeout=int(cmd.raw.get("timeout", 600)), env=command_env(cmd))
             if capture:
                 result["data"] = {"stdout": p.stdout, "stderr": p.stderr}
             success_codes = cmd.raw.get("success_codes", [0])
@@ -1227,11 +1278,11 @@ def dispatch(cmd: Command, args: list[str], reg: Registry, dry_run: bool, assume
     except LockConflict as exc:
         rc = 5; result.update(state="conflict", error=str(exc))
     except (OSError, RuntimeError, subprocess.TimeoutExpired, ValueError) as exc:
-        rc = 7; result.update(state="failed", error=str(exc))
+        rc = 7; result.update(state="failed", error=error_text(exc))
     except Exception as exc:
         # A provider bug must never strand a lease or escape as an ungoverned
         # traceback. Preserve a bounded diagnostic in the durable result.
-        rc = 7; result.update(state="failed", error=f"unexpected provider error: {type(exc).__name__}: {exc}")
+        rc = 7; result.update(state="failed", error=f"unexpected provider error: {type(exc).__name__}: {error_text(exc)}")
     result["duration_ms"] = round((time.monotonic() - t0) * 1000)
     # A stable freshness/trust contract exists for every command, including
     # providers which predate the factory observability helpers.

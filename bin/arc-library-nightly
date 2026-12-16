@@ -11,6 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.environ.get("ARC_SOURCE", str(Path(__file__).resolve().parents[1])))
 from arc_cli.library import LibraryStore  # noqa: E402
+from arc_cli.procenv import child_env  # noqa: E402
 
 
 def main() -> int:
@@ -35,7 +36,7 @@ def main() -> int:
         "--idempotency", key, "--expected-revision", str(revision),
         "--lock-scope", "library:nightly",
     ])
-    run = subprocess.run(argv, text=True)
+    run = subprocess.run(argv, text=True, env=child_env(arc_config=True))
     return run.returncode
 
 

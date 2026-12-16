@@ -8,6 +8,12 @@ from __future__ import annotations
 import base64, datetime as dt, hashlib, json, os, sqlite3, subprocess
 from pathlib import Path
 from typing import Any
+try:
+    from arc_cli.procenv import DOCKER_ENV, child_env
+except ImportError:  # run directly as a script
+    import sys as _sys
+    _sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    from arc_cli.procenv import DOCKER_ENV, child_env
 
 from collectors import collect, write_snapshot
 
@@ -19,9 +25,9 @@ def s(value: object) -> str: return str(value).replace("'", "''")
 def oid(prefix: str, value: str) -> str: return f"{prefix}:{value}"
 
 def psql(sql: str) -> None:
-    ids = subprocess.check_output(["docker","ps","--filter",f"name={CONTAINER}","--format","{{.ID}}"], text=True).strip().splitlines()
+    ids = subprocess.check_output(["docker","ps","--filter",f"name={CONTAINER}","--format","{{.ID}}"], text=True, env=child_env(DOCKER_ENV)).strip().splitlines()
     if not ids: raise RuntimeError(f"Postgres container {CONTAINER} unavailable")
-    subprocess.run(["docker","exec","-i",ids[0],"psql","-v","ON_ERROR_STOP=1","-U","home_cloud","-d","home_cloud"], input=sql, text=True, check=True, capture_output=True)
+    subprocess.run(["docker","exec","-i",ids[0],"psql","-v","ON_ERROR_STOP=1","-U","home_cloud","-d","home_cloud"], input=sql, text=True, check=True, capture_output=True, env=child_env(DOCKER_ENV))
 
 def upsert_object(stmts: list[str], object_id: str, kind: str, state: str, owner: str | None,
                   source: str, data: dict[str, Any], created_at: str, updated_at: str, freshness: str="live") -> None:

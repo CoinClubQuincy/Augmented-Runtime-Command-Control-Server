@@ -602,14 +602,12 @@ class SigningKeyFailClosedTests(unittest.TestCase):
 
     def test_unreadable_signing_key_refuses_instead_of_using_predictable_fallback(self):
         LibraryStore(str(self.path)).close()
-        real_read = Path.read_bytes
+        import arc_cli.library as library_mod
 
-        def deny(path_self):
-            if path_self.suffix == ".signing-key":
-                raise PermissionError("denied")
-            return real_read(path_self)
+        def deny(path, limit=4096):
+            raise PermissionError("denied")
 
-        with patch.object(Path, "read_bytes", deny):
+        with patch.object(library_mod, "read_private_bytes", deny):
             with self.assertRaisesRegex(LibrarySigningKeyError, "refusing unsigned or fallback-signed writes"):
                 LibraryStore(str(self.path))
 

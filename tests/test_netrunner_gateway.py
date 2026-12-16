@@ -115,3 +115,60 @@ class EventFeedGatewayTests(unittest.TestCase):
     def test_event_feed_rejects_invalid_path(self):
         for path in ("/v1/events/-1", "/v1/events/nope", "/v1/events/123456789012345678901"):
             self.assertEqual(self.request(path)[0], 400)
+
+
+class GatewayConcurrencyAndRotationTests(unittest.TestCase):
+    def serve(self, handler):
+        from netrunner_gateway.server import BoundedServer
+        server = BoundedServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server
+
+    def get(self, server, path, token):
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=10)
+        conn.request("GET", path, headers={"Authorization": "Bearer " + token})
+        status = conn.getresponse().status
+        conn.close()
+        return status
+
+    def test_slow_observation_does_not_block_others(self):
+        release = threading.Event()
+
+        def slow(capability, _session):
+            if capability == "vm.list":
+                release.wait(10)
+            return {"ok": True}
+
+        token = "t" * 40
+        server = self.serve(handler_for(token, Path("unused"), slow))
+        stuck = threading.Thread(target=self.get, args=(server, "/v1/observe/vm.list", token), daemon=True)
+        stuck.start()
+        import time
+        time.sleep(0.2)
+        started = time.monotonic()
+        self.assertEqual(self.get(server, "/v1/capabilities", token), 200)
+        self.assertLess(time.monotonic() - started, 2)
+        release.set()
+        stuck.join(5)
+
+    def test_rotated_token_takes_effect_without_restart(self):
+        from netrunner_gateway.server import TokenSource
+        current = {"v": "a" * 40}
+        source = TokenSource(lambda: current["v"], ttl=0)
+        server = self.serve(handler_for(source, Path("unused"), lambda c, s: {"ok": True}))
+        self.assertEqual(self.get(server, "/v1/capabilities", "a" * 40), 200)
+        current["v"] = "b" * 40
+        self.assertEqual(self.get(server, "/v1/capabilities", "a" * 40), 401)
+        self.assertEqual(self.get(server, "/v1/capabilities", "b" * 40), 200)
+
+    def test_unreadable_token_authenticates_nothing(self):
+        from netrunner_gateway.server import TokenSource
+
+        def broken():
+            raise OSError("gone")
+
+        server = self.serve(handler_for(TokenSource(broken, ttl=0), Path("unused")))
+        self.assertEqual(self.get(server, "/v1/capabilities", ""), 401)
+        self.assertEqual(self.get(server, "/v1/capabilities", "\0" * 32), 401)
