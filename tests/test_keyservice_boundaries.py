@@ -61,7 +61,7 @@ class KeyServiceBoundaryTests(unittest.TestCase):
     def test_init_does_not_silently_chmod_existing_directory(self):
         vault = self.root/'vault'
         vault.mkdir(mode=0o755)
-        os.chmod(vault, 0o755)
+        os.chmod(vault, 0o755)  # codeql[py/overly-permissive-file-permissions]: negative test — asserts init refuses a world-accessible existing vault dir
         with self.assertRaises(KeyServiceError):
             KeyService.init(vault, _protector=FixtureProtector())
         self.assertEqual(stat.S_IMODE(vault.stat().st_mode), 0o755)
@@ -115,7 +115,7 @@ class KeyServiceBoundaryTests(unittest.TestCase):
                 self.fail('FIFO lock admitted')
         lock.unlink()
         lock.write_bytes(b'')
-        os.chmod(lock, 0o644)
+        os.chmod(lock, 0o644)  # codeql[py/overly-permissive-file-permissions]: negative test — asserts a world-readable lock file is refused
         with self.assertRaises(KeyServiceError):
             with service._locked():
                 self.fail('non-private lock admitted')

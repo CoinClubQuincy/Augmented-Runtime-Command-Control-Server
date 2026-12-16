@@ -42,13 +42,13 @@ class LiveBrokerIsolationTests(unittest.TestCase):
             except KeyError:
                 _sh("useradd", "--system", "--user-group", "--no-create-home", "--shell", "/usr/sbin/nologin", user)
         cls.dir = Path(tempfile.mkdtemp(prefix="arc-broker-live-"))
-        os.chmod(cls.dir, 0o755)
+        os.chmod(cls.dir, 0o755)  # codeql[py/overly-permissive-file-permissions]: live multi-user test — temp dir must be traversable by the separate broker and client accounts
         src = cls.dir / "src"
         shutil.copytree(ROOT / "arc_cli", src / "arc_cli", ignore=shutil.ignore_patterns("__pycache__"))
         (src / "bin").mkdir()
         shutil.copy2(ROOT / "bin" / "arc-broker", src / "bin" / "arc-broker")
         for path in [src, *src.rglob("*")]:
-            os.chmod(path, 0o755 if path.is_dir() or path.name == "arc-broker" else 0o644)
+            os.chmod(path, 0o755 if path.is_dir() or path.name == "arc-broker" else 0o644)  # codeql[py/overly-permissive-file-permissions]: live multi-user test — source tree must be readable/executable by the dedicated broker account
         b = pwd.getpwnam(BROKER)
         clients_gid = int(subprocess.run(["getent", "group", CLIENTS], capture_output=True, text=True,
                                          check=True).stdout.split(":")[2])
@@ -68,7 +68,7 @@ class LiveBrokerIsolationTests(unittest.TestCase):
                                 "netrunner-gateway": {"accounts": [OTHER], "secrets": ["gateway-token"]}}}
         cls.config = cls.dir / "broker.json"
         cls.config.write_text(json.dumps(config))
-        os.chmod(cls.config, 0o644)  # root-owned, as the broker requires
+        os.chmod(cls.config, 0o644)  # codeql[py/overly-permissive-file-permissions]: root-owned, world-readable config is the broker's required secure state (not a secret)
         cls.env = {"PATH": "/usr/bin:/bin", "HOME": str(cls.state), "PYTHONPATH": str(src), "LANG": "C.UTF-8",
                    "CREDENTIALS_DIRECTORY": str(cls.creds), "ARC_KEYS_DIR": str(cls.vault)}
         cls.as_user(BROKER, (), "from arc_cli.keyservice import KeyService as K\n"

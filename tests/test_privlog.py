@@ -30,7 +30,7 @@ class PrivateLogTests(unittest.TestCase):
     def test_existing_world_readable_log_is_tightened(self):
         log = self.dir / "events.jsonl"
         log.write_text("")
-        os.chmod(log, 0o644)
+        os.chmod(log, 0o644)  # codeql[py/overly-permissive-file-permissions]: negative test — asserts an existing world-readable log is tightened
         append_jsonl(log, {"event": "x"})
         self.assertEqual(stat.S_IMODE(log.stat().st_mode), 0o600)
 
@@ -92,7 +92,7 @@ class PrivateReadTests(unittest.TestCase):
 
     def test_group_readable_credentials_are_refused(self):
         from arc_cli import cli, portfolio_api
-        os.chmod(self.secret, 0o640)
+        os.chmod(self.secret, 0o640)  # codeql[py/overly-permissive-file-permissions]: negative test — asserts group-readable credentials are refused
         for reader in (cli._read_session_file, portfolio_api.read_token):
             with self.assertRaises(ValueError, msg=reader):
                 reader(str(self.secret))

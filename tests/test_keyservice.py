@@ -122,7 +122,7 @@ class KeyServiceTests(unittest.TestCase):
     def test_refuses_loose_vault_permissions(self):
         if os.name != "posix":
             self.skipTest("POSIX permissions")
-        os.chmod(self.root, 0o755)
+        os.chmod(self.root, 0o755)  # codeql[py/overly-permissive-file-permissions]: negative test — asserts loose vault directory permissions are refused
         with self.assertRaises(KeyServiceError):
             self.reopen()
 
@@ -302,7 +302,7 @@ class PassphraseCredentialTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "posix", "file modes")
     def test_refused_when_other_accounts_can_read_it(self):
-        os.chmod(self.file, 0o404)
+        os.chmod(self.file, 0o404)  # codeql[py/overly-permissive-file-permissions]: negative test — asserts a key readable by other accounts is refused
         with self.assertRaises(KeyServiceError):
             self.read()
 

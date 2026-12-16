@@ -227,7 +227,7 @@ class ClientTokenTests(RuntimeFixture):
 
     def test_registry_must_be_private(self):
         import os
-        os.chmod(self.registry, 0o644)
+        os.chmod(self.registry, 0o644)  # codeql[py/overly-permissive-file-permissions]: negative test — asserts a world-readable registry is rejected
         with self.assertRaises(TokenError):
             Registry(self.registry)
         os.chmod(self.registry, 0o600)

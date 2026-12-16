@@ -134,7 +134,7 @@ class BrokerSocketTests(unittest.TestCase):
         self.assertEqual(self.audit.verify(), (False, 2))
 
     def test_socket_is_not_world_accessible_and_never_replaces_a_file(self):
-        self.assertEqual(os.stat(self.sock).st_mode & 0o777, 0o660)
+        self.assertEqual(os.stat(self.sock).st_mode & 0o777, 0o600)
         target = self.dir / "plain"
         target.write_text("keep")
         with self.assertRaises(BrokerError):
@@ -181,14 +181,14 @@ class BrokerConfigTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "broker.json"
             path.write_text(json.dumps(config()))
-            os.chmod(path, 0o644)
+            os.chmod(path, 0o644)  # codeql[py/overly-permissive-file-permissions]: negative test — asserts an other-readable broker config is rejected
             with self.assertRaises(BrokerError):
                 load_config(path)  # owned by this account, not root
             self.assertIn("workloads", load_config(path, owner=ME))
-            os.chmod(path, 0o664)
+            os.chmod(path, 0o664)  # codeql[py/overly-permissive-file-permissions]: negative test — asserts a group-writable broker config is rejected
             with self.assertRaises(BrokerError):
                 load_config(path, owner=ME)
-            os.chmod(path, 0o644)
+            os.chmod(path, 0o644)  # codeql[py/overly-permissive-file-permissions]: negative test — asserts a non-root-owned broker config is rejected
             link = Path(d) / "link.json"
             link.symlink_to(path)
             with self.assertRaises(BrokerError):
