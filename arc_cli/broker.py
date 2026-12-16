@@ -489,7 +489,7 @@ _UnixServer = getattr(socketserver, "UnixStreamServer", object)
 class BrokerServer(socketserver.ThreadingMixIn, _UnixServer):  # type: ignore[misc, valid-type]
     daemon_threads = True
 
-    def __init__(self, path: Path, broker: Broker, mode: int = 0o600):
+    def __init__(self, path: Path, broker: Broker, mode: int = 0o660):
         if _UnixServer is object:
             raise BrokerError("the broker needs Unix domain sockets")
         path = Path(path)
@@ -507,11 +507,14 @@ class BrokerServer(socketserver.ThreadingMixIn, _UnixServer):  # type: ignore[mi
             super().__init__(str(path), _Handler)
         finally:
             os.umask(old)
-        # Owner-only (0o600) by default: peers are authenticated by uid via SO_PEERCRED/
-        # LOCAL_PEERCRED, so group or world access to the broker socket is never required and
-        # would only widen the local attack surface. Callers may override mode for a deployment
-        # that genuinely runs the broker and its clients under different accounts.
-        os.chmod(path, mode)
+        # Group-accessible (0o660), never world. The socket's group permission is the broker's
+        # first access boundary: only members of the deployment's client group can reach it (see
+        # tests/test_broker_live.py::test_account_outside_the_client_group_cannot_reach_the_socket),
+        # and the broker runs group-owned by that client group so its cross-account clients connect
+        # while outsiders are refused at the filesystem layer. Per-workload authorization is then
+        # enforced by uid/pid peer credentials (SO_PEERCRED/LOCAL_PEERCRED). World access is never
+        # granted; a single-account deployment may pass mode=0o600.
+        os.chmod(path, mode)  # codeql[py/overly-permissive-file-permissions]: 0o660 is the authorized client-group access boundary for this cross-account broker; world is never granted and uid peer-auth gates every request
 
 
 # ─── Client ────────────────────────────────────────────────────────────────────────────────

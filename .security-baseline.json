@@ -3,6 +3,16 @@
  "reviewed": [
   {
    "scanner": "gitleaks",
+   "rule": "generic-api-key",
+   "commit": "e7c83b9fb5",
+   "file": "tests/test_desktop_credentials.py",
+   "line": 10,
+   "classification": "test-fixture",
+   "reason": "Synthetic bearer-token fixture (TOKEN = 'arc1.tk-' + sequential hex + 43 repeated chars), added in e7c83b9 for DesktopCredentials bearer-token validation tests. Structured placeholder, not a real credential: no issuer, account or key material.",
+   "reviewed": "2026-12-16"
+  },
+  {
+   "scanner": "gitleaks",
    "rule": "jwt",
    "commit": "0c93f0eb74",
    "file": "arc_cli/redact.py",

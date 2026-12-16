@@ -134,7 +134,7 @@ class BrokerSocketTests(unittest.TestCase):
         self.assertEqual(self.audit.verify(), (False, 2))
 
     def test_socket_is_not_world_accessible_and_never_replaces_a_file(self):
-        self.assertEqual(os.stat(self.sock).st_mode & 0o777, 0o600)
+        self.assertEqual(os.stat(self.sock).st_mode & 0o777, 0o660)
         target = self.dir / "plain"
         target.write_text("keep")
         with self.assertRaises(BrokerError):

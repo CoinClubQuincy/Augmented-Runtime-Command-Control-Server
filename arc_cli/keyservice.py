@@ -488,6 +488,15 @@ class KeyService:
             if os.name == "posix":
                 import fcntl
                 fcntl.flock(fd, fcntl.LOCK_EX)
+            elif os.name == "nt":
+                # Windows has no flock. Serialize the audit-chain critical section with a
+                # mandatory byte-range lock on the lock file (CRT _locking): separate handles
+                # in this process and in other processes contend for the same range, so
+                # concurrent readers can no longer read the same chain head and fork the
+                # hash chain. os.close(fd) in the finally releases it.
+                import msvcrt
+                os.lseek(fd, 0, 0)
+                msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
             yield
         finally:
             os.close(fd)
