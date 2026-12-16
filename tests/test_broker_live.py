@@ -52,8 +52,8 @@ class LiveBrokerIsolationTests(unittest.TestCase):
         b = pwd.getpwnam(BROKER)
         clients_gid = int(subprocess.run(["getent", "group", CLIENTS], capture_output=True, text=True,
                                          check=True).stdout.split(":")[2])
-        cls.state, cls.creds, cls.run = cls.dir / "state", cls.dir / "creds", cls.dir / "run"
-        for path, gid, mode in ((cls.state, b.pw_gid, 0o700), (cls.creds, b.pw_gid, 0o700), (cls.run, clients_gid, 0o750)):
+        cls.state, cls.creds, cls.rundir = cls.dir / "state", cls.dir / "creds", cls.dir / "run"
+        for path, gid, mode in ((cls.state, b.pw_gid, 0o700), (cls.creds, b.pw_gid, 0o700), (cls.rundir, clients_gid, 0o750)):
             path.mkdir()
             os.chown(path, b.pw_uid, gid)
             os.chmod(path, mode)
@@ -61,7 +61,7 @@ class LiveBrokerIsolationTests(unittest.TestCase):
         passphrase.write_text(secrets.token_urlsafe(24) + "\n")
         os.chown(passphrase, b.pw_uid, b.pw_gid)
         os.chmod(passphrase, 0o400)
-        cls.vault, cls.sock, cls.audit = cls.state / "vault", cls.run / "broker.sock", cls.state / "audit.jsonl"
+        cls.vault, cls.sock, cls.audit = cls.state / "vault", cls.rundir / "broker.sock", cls.state / "audit.jsonl"
         config = {"version": 1, "backend": {"type": "keyservice", "vault": str(cls.vault)},
                   "socket": str(cls.sock), "audit": str(cls.audit), "rate_per_minute": 100,
                   "workloads": {"library": {"accounts": [RUNTIME], "secrets": ["library-signing-key"]},
