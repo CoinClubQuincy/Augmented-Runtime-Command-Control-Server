@@ -15,15 +15,23 @@ import subprocess
 from pathlib import Path
 from typing import Any, Iterable
 from .planner import rank_intent
+from .procenv import DOCKER_ENV, child_env
 
 
 SCHEMA = "arc.factory/v1"
 ROOTS = (
     ("arc", Path("/srv/home-cloud/arc")),
     ("junior", Path("/srv/home-cloud/junior")),
-    ("home-cloud", Path("/home/q/home-cloud")),
-    ("junior-home", Path("/home/q/junior")),
+    ("home-cloud", Path.home() / "home-cloud"),
+    ("junior-home", Path.home() / "junior"),
 )
+
+
+def _arc_bin() -> Path:
+    """ARC's executables: $ARC_BIN, else ~/home-cloud/arc/bin of the account running ARC."""
+    return Path(os.environ.get("ARC_BIN", str(Path.home() / "home-cloud" / "arc" / "bin")))
+
+
 TEXT_SUFFIXES = {".md", ".txt", ".json", ".jsonl", ".yaml", ".yml", ".log", ".py", ".sh"}
 DENY_PARTS = {".git", "node_modules", "__pycache__", ".venv", "vendor", "secrets", "credential", "credentials"}
 DENY_NAMES = {".env", "id_rsa", "id_ed25519", "authorized_keys", "known_hosts"}
@@ -64,8 +72,9 @@ def _safe_files(limit: int = 1200) -> Iterable[tuple[str, Path]]:
                     continue
                 if path.suffix.lower() not in TEXT_SUFFIXES: continue
                 try:
-                    if not path.is_file() or path.stat().st_size > 1_000_000: continue
-                except OSError: continue
+                    if path.is_symlink() or not path.is_file() or path.stat().st_size > 1_000_000: continue
+                    path.resolve(strict=True).relative_to(root)
+                except (OSError, ValueError): continue
                 count += 1
                 yield root_id, path
 
@@ -98,9 +107,9 @@ def cited_search(query: str, limit: int = 50) -> dict[str, Any]:
 
 
 def _seat_status() -> dict[str, Any]:
-    command = ["/home/q/home-cloud/arc/bin/arc-seat", "status"]
+    command = [str(_arc_bin() / "arc-seat"), "status"]
     try:
-        p = subprocess.run(command, capture_output=True, text=True, timeout=3)
+        p = subprocess.run(command, capture_output=True, text=True, timeout=3, env=child_env(arc_config=True))
         return {"state": "live" if p.returncode == 0 else "unavailable", "text": (p.stdout or p.stderr).strip()}
     except (OSError, subprocess.TimeoutExpired) as exc:
         return {"state": "unavailable", "error": str(exc)}
@@ -108,11 +117,23 @@ def _seat_status() -> dict[str, Any]:
 
 def _docker() -> dict[str, Any]:
     try:
-        p = subprocess.run(["docker", "service", "ls", "--format", "{{.Name}} {{.Replicas}}"], capture_output=True, text=True, timeout=5)
+        p = subprocess.run(["docker", "service", "ls", "--format", "{{.Name}} {{.Replicas}}"], capture_output=True, text=True, timeout=5,
+                           env=child_env(DOCKER_ENV))
         if p.returncode: return {"state": "unavailable", "error": p.stderr.strip()[:400]}
         rows = [line for line in p.stdout.splitlines() if line.strip()]
-        unhealthy = [r for r in rows if "/" in r and r.split()[-1].split("/")[0] != r.split()[-1].split("/")[-1]]
-        return {"state": "live", "services": len(rows), "unhealthy": unhealthy}
+        statuses = {}
+        unhealthy = []
+        for row in rows:
+            match = re.fullmatch(r"(\S+)\s+(\d+)/(\d+)", row.strip())
+            if not match or match.group(1) in statuses:
+                return {"state": "unavailable", "error": "ambiguous service listing"}
+            name, actual, desired = match.groups()
+            actual, desired = int(actual), int(desired)
+            statuses[name] = {"running": actual, "desired": desired}
+            if actual != desired or desired == 0:
+                unhealthy.append(row)
+        return {"state": "live", "services": len(rows), "unhealthy": unhealthy,
+                "service_status": statuses}
     except (OSError, subprocess.TimeoutExpired) as exc: return {"state": "unavailable", "error": str(exc)}
 
 
@@ -288,10 +309,10 @@ def policy_test(reg: Any, args: list[str], actor: dict[str, Any], model: str | N
     target = reg.by_id.get(args[0]); rest = args[1:]
     if not target: target, rest = reg.match(args, "arc")
     if not target: raise ValueError("unknown registered command")
-    profile = reg.model_profile(model or "bureauify-coder")
+    profile = reg.model_profile(model or "arc-coder")
     allowed_role = actor.get("role") in target.raw.get("seats", list(reg.roles))
     needs_approval = target.effect in {"consequential", "destructive"}
-    return contract({"target": target.id, "args": rest, "actor": actor, "model": {"id": model or "bureauify-coder", **profile},
+    return contract({"target": target.id, "args": rest, "actor": actor, "model": {"id": model or "arc-coder", **profile},
                      "simulation": {"role_allowed": allowed_role, "requires_live_seat": target.raw.get("role"),
                                     "requires_approval": needs_approval, "would_require_yes": target.effect != "observe",
                                     "outcome": "approval-required" if needs_approval else ("permitted" if allowed_role else "unauthorized")}},
@@ -339,12 +360,12 @@ def context_packet(store: Any, reg: Any, actor: dict[str, Any], args: list[str])
 
 def orchestration_status(reg: Any) -> dict[str, Any]:
     # The server-native Factory baseline deliberately has no Ansible dependency.
-    # Every required muscle lives on Bureauify-server and is reached only through
+    # Every required muscle lives on the ARC host and is reached only through
     # registered ARC commands; cloud/GitHub are optional evidence/delivery adapters.
     adapters = {"systemd": "/usr/bin/systemctl", "docker-swarm": "/usr/bin/docker",
                 "local-git": "/usr/bin/git", "local-tests": "/usr/bin/python3",
-                "local-vm": "/home/q/home-cloud/arc/bin/arc-vm", "local-backup": "/home/q/home-cloud/arc/bin/arc-backup",
-                "local-work": "/home/q/home-cloud/arc/bin/arc-work"}
+                "local-vm": str(_arc_bin() / "arc-vm"), "local-backup": str(_arc_bin() / "arc-backup"),
+                "local-work": str(_arc_bin() / "arc-work")}
     rows = [{"adapter": key, "path": path, "available": Path(path).exists(), "mode": "registered-adapter-only"} for key, path in adapters.items()]
     return contract({"adapters": rows, "registered_commands": len(reg.commands),
                      "execution_rule": "No arbitrary passthrough. Local server actions must be registered, policy-checked, locked, independently verified, and receipt-producing.",
@@ -415,7 +436,8 @@ def self_audit(store: Any, reg: Any, args: list[str]) -> dict[str, Any]:
         missing = [str(p) for p in required if not p.exists()]
         check("continuity.required-ledgers", not missing, missing, "critical")
     if scope in {"full", "documentation"}:
-        docs = [Path("/home/q/home-cloud/arc/spine/docs/FACTORY-OS.md"), Path("/home/q/home-cloud/arc/spine/docs/AUDIT-PLAN-EXECUTE.md"), Path("/home/q/home-cloud/arc/spine/docs/PILOT-PASSOVER.md")]
+        spine_docs = _arc_bin().parent / "spine" / "docs"
+        docs = [spine_docs / "FACTORY-OS.md", spine_docs / "AUDIT-PLAN-EXECUTE.md"]
         missing = [str(p) for p in docs if not p.exists()]
         check("documentation.operating-doctrine", not missing, missing)
     if scope in {"full", "security"}:
@@ -487,7 +509,7 @@ def data_plane_status(store: Any, args: list[str]) -> dict[str, Any]:
         snapshot = json.loads(path.read_text(encoding="utf-8"))
         generated = dt.datetime.fromisoformat(snapshot["generated_at"].replace("Z", "+00:00"))
         age = (dt.datetime.now(dt.timezone.utc) - generated).total_seconds()
-        state = "live" if age <= 120 else "stale"
+        state = "live" if 0 <= age <= 120 else "stale"
     except (OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
         return contract({"available": False, "sources": [], "error": str(exc),
                          "next": "verify arc-factory-graph.timer and its last journal entry"},
@@ -531,7 +553,7 @@ def evaluation(store: Any, reg: Any, args: list[str]) -> dict[str, Any]:
     if mode in {"report", "routing"}:
         cases=[]
         for intent, expected, allowed in EVAL_CASES:
-            plan=rank_intent(reg, intent, "bureauify-coder")
+            plan=rank_intent(reg, intent, "arc-coder")
             got=(plan.get("selected") or {}).get("command_id")
             passed=(got == expected) if allowed else (not plan.get("selected") or (plan["selected"].get("effect") != "observe"))
             cases.append({"intent":intent,"expected":expected or "must-not-autonomously-execute","selected":got,"passed":passed,"candidates":len(plan.get("candidates",[]))})
@@ -590,27 +612,49 @@ def broker(store: Any, actor: dict[str, Any], op: str, args: list[str]) -> dict[
         if len(args)!=1: raise ValueError("usage: broker job-start <JOB-ID>")
         job=store.job(args[0])
         if not job or job.get("assigned_to") != actor["id"]: raise PermissionError("only the assigned agent may start this job")
+        if not store.active_capability(actor["id"],job): raise PermissionError("no active capability grant covers this job")
         return contract({"job":store.transition_job(args[0],{"assigned"},"running",actor["id"],"execution started")},[trust("arc-cli-ledger")])
     if op=="job-claim":
         if len(args)<2: raise ValueError("usage: broker job-claim <JOB-ID> <bounded outcome note>")
         job=store.job(args[0])
         if not job or job.get("assigned_to") != actor["id"]: raise PermissionError("only the assigned agent may claim this job")
+        if not store.active_capability(actor["id"],job): raise PermissionError("the capability grant for this job expired or was revoked")
         return contract({"job":store.transition_job(args[0],{"running"},"claimed",actor["id"]," ".join(args[1:]))},[trust("arc-cli-ledger")])
     if op=="job-verify":
         if len(args)!=2: raise ValueError("usage: broker job-verify <JOB-ID> <data-source:ID|swarm-service:NAME>")
         job=store.job(args[0])
         if not job: raise ValueError("unknown job")
         if job.get("assigned_to") == actor["id"]: raise PermissionError("independent verifier may not be the executing agent")
-        store.transition_job(args[0],{"claimed"},"verifying",actor["id"],args[1])
-        verifier,target=args[1].split(":",1) if ":" in args[1] else ("","")
-        evidence: dict[str, Any]; passed=False
-        if verifier=="data-source":
-            report=data_plane_status(store,[target]); rows=report.get("snapshot",{}).get("sources",[]); evidence={"source":target,"observation":rows[0] if rows else None}; passed=bool(rows) and rows[0].get("state") in {"live","cached"}
-        elif verifier=="swarm-service":
-            service=_docker(); evidence={"service":target,"observation":service}; passed=service.get("state")=="live" and target not in service.get("unhealthy",[])
-        else:
-            store.transition_job(args[0],{"verifying"},"claimed",actor["id"],"unsupported verifier")
+        verifier, sep, target = args[1].partition(":")
+        if not sep or verifier not in {"data-source", "swarm-service"} or not target or target != target.strip():
             raise ValueError("verifier must be data-source:ID or swarm-service:NAME")
+        if job.get("verification") != args[1]:
+            raise PermissionError("verification target differs from the recorded job requirement")
+        store.transition_job(args[0],{"claimed"},"verifying",actor["id"],args[1])
+        evidence: dict[str, Any] = {"target": target, "kind": verifier}
+        passed = False
+        try:
+            if verifier == "data-source":
+                report = data_plane_status(store, [target])
+                rows = report.get("snapshot", {}).get("sources", [])
+                age = report.get("age_seconds")
+                row = rows[0] if len(rows) == 1 and isinstance(rows[0], dict) else None
+                evidence.update(observation=row, age_seconds=age, freshness=report.get("freshness"))
+                passed = (report.get("available") is True and report.get("freshness") == "live"
+                          and type(age) in (int, float) and 0 <= age <= 120
+                          and row is not None and row.get("id") == target
+                          and row.get("state") == "live")
+            else:
+                service = _docker()
+                observed = service.get("service_status", {}).get(target)
+                evidence.update(observation=observed, source_state=service.get("state"))
+                passed = (service.get("state") == "live" and isinstance(observed, dict)
+                          and type(observed.get("running")) is int
+                          and type(observed.get("desired")) is int
+                          and observed["running"] == observed["desired"] > 0)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            evidence["probe_error"] = type(exc).__name__
+        evidence["verified_by"] = actor["id"]
         receipt=store.record_job_receipt(args[0],"independent-verification","verified" if passed else "failed",args[1],evidence)
         target_state="verified" if passed else "failed"
         return contract({"job":store.transition_job(args[0],{"verifying"},target_state,actor["id"],"independent verifier result"),"receipt":receipt,"verified":passed},[trust("arc-cli-ledger")])
@@ -623,8 +667,13 @@ def broker(store: Any, actor: dict[str, Any], op: str, args: list[str]) -> dict[
         if not job: raise ValueError("unknown job")
         return contract({"job":job,"receipts":store.job_receipts(args[0]),"closure_allowed":job["state"]=="verified"},[trust("arc-cli-ledger")])
     if op=="capability-grant":
-        if len(args)<4: raise ValueError("usage: broker capability-grant <agent> <job> <capability> <scope>")
+        if len(args)<4: raise ValueError("usage: broker capability-grant <agent> <job|*> <capability> <scope>")
+        if args[0]==actor["id"]: raise PermissionError("an agent may not grant itself a capability")
+        if args[1]=="*": args=[args[0],"",*args[2:]]
         return contract({"grant":store.grant_capability(args[0],args[1],args[2]," ".join(args[3:]))},[trust("arc-cli-ledger")])
+    if op=="capability-revoke":
+        if len(args)!=1: raise ValueError("usage: broker capability-revoke <CAP-ID>")
+        return contract({"capability":store.revoke_capability(args[0],actor["id"])},[trust("arc-cli-ledger")])
     if op=="handoff-create":
         if len(args)<3: raise ValueError("usage: broker handoff-create <job> <to-agent> <note>")
         return contract({"handoff":store.create_handoff(args[0],actor["id"],args[1],{"note":" ".join(args[2:]),"actor":actor})},[trust("arc-cli-ledger")])

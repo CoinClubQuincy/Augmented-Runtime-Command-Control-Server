@@ -11,6 +11,7 @@ from . import __version__
 from .redact import scrub_obj
 from .registry import Registry
 from .runtime import builtin, dispatch
+from .privfile import read_private_text
 
 
 def _human(result: dict[str, Any]) -> None:
@@ -96,7 +97,7 @@ def render(result: dict[str, Any], fmt: str | None, query: str | None, quiet: bo
 def _usage(surface: str) -> None:
     print(f"""{surface} — {'Junior console over the unified Arc graph' if surface == 'jr' else 'the command spine for the entire box'}
 
-usage: {surface} [--json|--jsonl] [--dry-run] [--yes] [--approval ID] [--model ID] [--session TOKEN] <noun> <verb> [args...]
+usage: {surface} [--json|--jsonl] [--dry-run] [--yes] [--approval ID] [--model ID] [--session-file PATH] <noun> <verb> [args...]
 
 start here:
   {surface} context                 bounded orientation packet
@@ -142,15 +143,21 @@ GENERIC_ALIASES = {
 def _read_session_file(raw_path: str) -> str:
     """Read an ARC session credential without accepting a world-readable file."""
     path = Path(raw_path).expanduser()
+    # Native session-file admission currently requires POSIX descriptor security.
+    # Do not substitute a Windows permission check that cannot verify its ACL.
+    if not all(hasattr(os, name) for name in ("getuid", "O_NOFOLLOW", "O_NONBLOCK")):
+        raise ValueError("secure session credential file admission unavailable on this platform")
+    fd = None
     try:
-        info = path.lstat()
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-            raise ValueError("session credential file must be an owner-only regular file")
-        token = path.read_text(encoding="utf-8").strip()
+        token = read_private_text(path, 4096).strip()
+    except ValueError as exc:
+        raise ValueError(f"session credential file must be an owner-only regular file ({exc})") from exc
     except OSError as exc:
         raise ValueError(f"cannot read session credential file: {exc}") from exc
     if not token:
         raise ValueError("session credential file is empty")
+    if any(ord(char) <= 32 or ord(char) >= 127 for char in token):
+        raise ValueError("session credential file contains invalid characters")
     return token
 
 
@@ -221,10 +228,11 @@ def main(surface: str, argv: list[str] | None = None) -> int:
             v = _val(flag);  model = v
             if v is None: return 2
             i += 2
-        elif flag == "--session":
-            v = _val(flag);  session_token = v
-            if v is None: return 2
-            i += 2
+        elif flag == "--session" or flag.startswith("--session="):
+            # A token on the command line is visible to every account through the process
+            # table and lands in shell history. Only a private file (or the environment) is accepted.
+            print(f"{surface}: --session TOKEN is not accepted; use --session-file PATH", file=sys.stderr)
+            return 2
         elif flag == "--session-file":
             v = _val(flag); session_file = v
             if v is None: return 2

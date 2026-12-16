@@ -124,13 +124,16 @@ class Store:
         h = digest([run, node, payload, previous])
         self.db.execute('INSERT INTO events(run,node,payload,previous,hash) VALUES(?,?,?,?,?)', (run, node, canonical(payload), previous, h))
 
-    def submit(self, name):
+    def _submit_in_transaction(self, name):
+        if not self.db.in_transaction:
+            raise RuntimeError('fixture submission requires a transaction')
         plan = graph(name); run = uuid4().hex; h = digest([run, plan])
-        def action():
-            self.db.execute('INSERT INTO runs VALUES(?,?,?,?,?,?,?,?,?,?)', (run, name, canonical(plan), h, 0, 'queued', canonical(fixture(name)), None, None, time.time()))
-            self._event(run, 'submitted', {'plan_hash': h})
-        self._transaction(action)
+        self.db.execute('INSERT INTO runs VALUES(?,?,?,?,?,?,?,?,?,?)', (run, name, canonical(plan), h, 0, 'queued', canonical(fixture(name)), None, None, time.time()))
+        self._event(run, 'submitted', {'plan_hash': h})
         return run
+
+    def submit(self, name):
+        return self._transaction(lambda: self._submit_in_transaction(name))
 
     def get(self, run):
         row = self.db.execute('SELECT * FROM runs WHERE id=?', (run,)).fetchone()

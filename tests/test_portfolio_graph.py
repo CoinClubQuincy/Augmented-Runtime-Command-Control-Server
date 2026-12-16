@@ -26,6 +26,30 @@ class GraphTests(unittest.TestCase):
                 self.assertEqual('verified', self.s.get(run)['status'])
                 self.assertEqual(1, sum(e['node']=='execute' for e in self.s.evidence(run)))
 
+    def _approve_then_modify(self, rehash):
+        import json
+        from arc_cli.portfolio_graph import canonical, digest
+        run = self.waiting('workspace')
+        self.s.approve(run, self.s.get(run)['plan_hash'])
+        plan = self.s.get(run)['plan']
+        plan['objective'] = plan['objective'] + ' (and one more thing)'
+        new_hash = digest([run, plan]) if rehash else self.s.get(run)['plan_hash']
+        self.s.db.execute('UPDATE runs SET plan=?, plan_hash=? WHERE id=?', (canonical(plan), new_hash, run))
+        for _ in range(8): self.s.tick()
+        return run
+
+    def test_modified_plan_after_approval_never_executes(self):
+        """Approval binds the exact plan: changing it after approval stops the run."""
+        run = self._approve_then_modify(rehash=False)
+        self.assertEqual('failed', self.s.get(run)['status'])
+        self.assertEqual(0, sum(e['node'] == 'execute' for e in self.s.evidence(run)))
+
+    def test_rehashed_modified_plan_invalidates_the_earlier_approval(self):
+        """Even with a matching new hash, the old approval no longer covers the changed action."""
+        run = self._approve_then_modify(rehash=True)
+        self.assertNotEqual('verified', self.s.get(run)['status'])
+        self.assertEqual(0, sum(e['node'] == 'execute' for e in self.s.evidence(run)))
+
     def test_exact_approval_and_replay(self):
         run = self.waiting('workspace')
         with self.assertRaises(ValueError): self.s.approve(run, 'wrong')

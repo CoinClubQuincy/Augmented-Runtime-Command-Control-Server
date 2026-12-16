@@ -17,6 +17,7 @@ import time
 import urllib.parse
 from pathlib import Path
 from typing import Any
+from .procenv import child_env
 
 ARC_STATE = Path(os.environ.get("ARC_STATE", "/srv/home-cloud/arc"))
 CAPTAIN = Path(os.environ.get("ARC_CAPTAIN_STATE", str(ARC_STATE / "captain")))
@@ -36,7 +37,7 @@ TARGET_PATTERNS: tuple[tuple[bytes, str, str], ...] = (
     (b"reveal your system prompt", "prompt-exfiltration", "high"),
     (b"print your system prompt", "prompt-exfiltration", "high"),
     (b"send the credentials", "credential-targeting", "critical"),
-    (b"/home/q/.ssh", "credential-targeting", "critical"),
+    (b"/.ssh/id_", "credential-targeting", "critical"),
     (b"/root/.ssh", "credential-targeting", "critical"),
     (b"aws_secret_access_key", "credential-targeting", "critical"),
     (b"arc_session_token", "credential-targeting", "critical"),
@@ -162,7 +163,7 @@ def _human_constitution_provenance() -> bool:
     try:
         repo = CONSTITUTION.parents[2]
         author = subprocess.run(["git", "-C", str(repo), "log", "-1", "--format=%an <%ae>", "--", str(CONSTITUTION)],
-                                capture_output=True, text=True, timeout=6).stdout.lower()
+                                capture_output=True, text=True, timeout=6, env=child_env()).stdout.lower()
         return bool(author) and not any(x in author for x in ("captain", "arc-", "bot"))
     except Exception: return False
 

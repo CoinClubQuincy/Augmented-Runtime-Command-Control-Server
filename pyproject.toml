@@ -12,6 +12,7 @@ license = {text = "CPAL-1.0"}
 [project.scripts]
 arc = "arc_cli.cli:arc_main"
 jr = "arc_cli.cli:jr_main"
+arc-keys = "arc_cli.keyservice:main"
 
 [tool.setuptools.package-data]
 arc_cli = ["registry.json"]

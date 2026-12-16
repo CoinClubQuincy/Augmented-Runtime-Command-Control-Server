@@ -7,6 +7,16 @@ on:
 permissions:
   contents: read
 jobs:
+  secret-scan:
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: python3 tools/secret_scan.py --self-test
+      - run: python3 tools/secret_scan.py
+
   full-suite:
     timeout-minutes: 10
     strategy:
@@ -15,11 +25,20 @@ jobs:
         python: ['3.10', '3.12']
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: ${{ matrix.python }}
+      - if: matrix.python == '3.12'
+        run: python -m pip install cryptography  # exercises the optional passphrase protector
       - run: python -m unittest discover -s tests -v
+      - name: Key service against real systemd-creds
+        run: sudo -E env ARC_KEYS_LIVE_SYSTEMD=1 "$(command -v python)" -m unittest tests.test_keyservice.SystemdCredsLiveTests -v
+      - name: Credential broker isolation across real accounts
+        if: matrix.python == '3.12'
+        run: sudo -E env ARC_BROKER_LIVE=1 "$(command -v python)" -m unittest tests.test_broker_live -v
 
   isolated-portfolio:
     timeout-minutes: 5
@@ -37,14 +56,21 @@ jobs:
             python: '3.12'
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: ${{ matrix.python }}
       - run: python scripts/generate_portfolio_docs.py --check
+      - run: python -m arc_cli.capability_audit --check
+      - name: AIP protocol self-test (fixtures, checksums, conformance against the reference runtime)
+        run: python interop/aip/tools/aip_selftest.py
       - run: python -m unittest discover -s tests -p 'test_portfolio*.py' -v
+      - run: python -m unittest tests.test_keyservice -v
       - run: python -m arc_cli.portfolio_demo --scenario all
-      - run: python -m py_compile arc_cli/portfolio_desktop.py arc_cli/portfolio_mcp.py
+      - run: python -m py_compile arc_cli/portfolio_desktop.py arc_cli/portfolio_mcp.py arc_cli/portfolio_explore.py arc_cli/explore_sim.py arc_cli/explore_content.py
+      - run: python -m unittest tests.test_explore -v
 
   desktop-bundle:
     timeout-minutes: 20
@@ -54,8 +80,10 @@ jobs:
         os: [windows-latest, macos-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
       - if: runner.os == 'Linux'
@@ -65,7 +93,14 @@ jobs:
         run: xvfb-run -a python scripts/build_desktop.py --smoke
       - if: runner.os != 'Linux'
         run: python scripts/build_desktop.py --smoke
-      - uses: actions/upload-artifact@v4
+      - if: runner.os == 'Linux'
+        run: xvfb-run -a python -m arc_cli.portfolio_explore --check
+      - if: runner.os != 'Linux'
+        run: python -m arc_cli.portfolio_explore --check
+      - name: Scan build output before upload (fails closed)
+        shell: bash
+        run: python tools/secret_scan.py --artifacts dist/ARC-Desktop-*.zip dist/ARC-Desktop-*.tar.gz
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ARC-Desktop-${{ runner.os }}
           path: |

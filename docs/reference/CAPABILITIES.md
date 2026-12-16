@@ -3,7 +3,7 @@
 Generated from `arc_cli/registry.json`; do not edit manually. Registry classification is not independent runtime verification.
 
 Schema: `arc.registry/v3`
-Registry Git blob: `13a8a06770c46ff5ad0edda393b33901d000ce40`
+Registry Git blob: `c097917539f64ed05aa550d65c8acce15f602693`
 
 Commands: **705** (50 experimental, 611 operational, 44 planned).
 
@@ -195,7 +195,6 @@ Commands: **705** (50 experimental, 611 operational, 44 planned).
 | environment.history | environment history | library | observe | operational |
 | environment.search | environment search | library | observe | operational |
 | environment.show | environment show | library | observe | operational |
-| etl.list | etl list | corpus | observe | operational |
 | expansion.list | expansion list | product | observe | operational |
 | expansion.next | expansion next | product | observe | operational |
 | expansion.seed | expansion seed | product | record | operational |
@@ -210,6 +209,7 @@ Commands: **705** (50 experimental, 611 operational, 44 planned).
 | factory.audit.full | audit full | governance | observe | operational |
 | factory.briefing | briefing | governance | observe | operational |
 | factory.broker.capability-grant | broker capability-grant | governance | record | operational |
+| factory.broker.capability-revoke | broker capability-revoke | governance | record | operational |
 | factory.broker.handoff-accept | broker handoff-accept | governance | record | operational |
 | factory.broker.handoff-create | broker handoff-create | governance | record | operational |
 | factory.broker.job-assign | broker job-assign | governance | mutate | operational |

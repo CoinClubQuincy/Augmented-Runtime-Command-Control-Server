@@ -1,0 +1,62 @@
+# Template: render with scripts/render-systemd-units.py before installing (it has no placeholders
+# to fill, but is reviewed and installed with the other units).
+# The credential broker runs as its own account (arc-broker), never as @ARC_USER@:
+# compromising the ARC account must not reach the vault. See docs/CREDENTIAL-BROKER.md.
+[Unit]
+Description=ARC credential broker (sole reader of ARC secrets)
+After=local-fs.target
+
+[Service]
+Type=simple
+User=arc-broker
+Group=arc-broker-clients
+# Root-owned code only. Never run the broker from @ARC_USER@'s tree: that account could edit
+# the code and the next restart would run it as arc-broker. -I ignores PYTHON* variables and
+# user site-packages. Install: see docs/CREDENTIAL-BROKER.md ("Install").
+ExecStart=/usr/bin/python3 -I /opt/arc/bin/arc-broker serve --config /etc/arc/broker.json
+Environment=ARC_KEYS_DIR=/var/lib/arc-broker/keys
+Environment=HOME=/var/lib/arc-broker
+# The vault passphrase (passphrase protector) and the audit HMAC key, sealed to this host
+# with systemd-creds (TPM2 when present); systemd decrypts them for this service only.
+LoadCredentialEncrypted=arc-keys-passphrase:/etc/credstore.encrypted/arc-keys-passphrase
+LoadCredentialEncrypted=broker-audit-key:/etc/credstore.encrypted/arc-broker-audit-key
+# OpenBao backend only: one AppRole per workload.
+#LoadCredentialEncrypted=openbao-library.role-id:/etc/credstore.encrypted/openbao-library.role-id
+#LoadCredentialEncrypted=openbao-library.secret-id:/etc/credstore.encrypted/openbao-library.secret-id
+RuntimeDirectory=arc-broker
+RuntimeDirectoryMode=0750
+StateDirectory=arc-broker
+StateDirectoryMode=0700
+UMask=0077
+# Sandbox: no home directories, no devices, no new privileges,
+# loopback-only networking (an OpenBao backend listens on 127.0.0.1), no core dumps.
+ProtectHome=true
+ProtectSystem=strict
+PrivateTmp=true
+PrivateDevices=true
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+ProcSubset=pid
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+LimitCORE=0
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

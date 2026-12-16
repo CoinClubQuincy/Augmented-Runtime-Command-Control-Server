@@ -12,6 +12,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 from .portfolio_graph import CATALOG, Store, graph
+from .privfile import read_private_text
 
 
 MAX_BODY = 4096
@@ -19,10 +20,10 @@ RUN_PATH = re.compile(r'/v1/runs/([0-9a-f]{32})(?:/(evidence|approve|cancel))?\Z
 
 
 def read_token(path):
-    path = Path(path); info = path.lstat()
-    if not stat.S_ISREG(info.st_mode) or (os.name == 'posix' and (info.st_mode & 0o077 or info.st_uid != os.getuid())):
-        raise ValueError('credential must be an owner-only regular file')
-    token = path.read_text(encoding='utf-8').strip()
+    try:
+        token = read_private_text(path, 4096).strip()
+    except (OSError, ValueError) as exc:
+        raise ValueError('credential must be an owner-only regular file') from exc
     if len(token) < 32 or len(token) > 256 or not re.fullmatch(r'[A-Za-z0-9_-]+', token):
         raise ValueError('invalid credential format')
     return token

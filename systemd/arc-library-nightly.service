@@ -1,20 +1,21 @@
+# Template: render with scripts/render-systemd-units.py before installing.
 [Unit]
 Description=ARC Library governed security and entropy reassessment
 After=local-fs.target
 
 [Service]
 Type=oneshot
-User=q
-Group=q
-ExecStart=/home/q/home-cloud/arc/bin/arc-library-nightly-v3
-Environment=HOME=/home/q
-Environment=ARC_SPINE=/home/q/home-cloud/arc/bin/arc-v3
-Environment=ARC_SOURCE=/home/q/home-cloud/arc/spine-v3
-Environment=ARC_CLI_STATE=/home/q/.local/state/arc/cli.sqlite3
+User=@ARC_USER@
+Group=@ARC_USER@
+ExecStart=@ARC_HOME@/home-cloud/arc/bin/arc-library-nightly-v3
+Environment=HOME=@ARC_HOME@
+Environment=ARC_SPINE=@ARC_HOME@/home-cloud/arc/bin/arc-v3
+Environment=ARC_SOURCE=@ARC_HOME@/home-cloud/arc/spine-v3
+Environment=ARC_CLI_STATE=@ARC_HOME@/.local/state/arc/cli.sqlite3
 Environment=ARC_LIBRARY_STATE=/srv/home-cloud/arc/library/library.sqlite3
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=read-only
-ReadWritePaths=/home/q/.local/state/arc /srv/home-cloud/arc/library /srv/home-cloud/arc
+ReadWritePaths=@ARC_HOME@/.local/state/arc /srv/home-cloud/arc/library /srv/home-cloud/arc
 UMask=0077

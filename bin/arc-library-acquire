@@ -12,6 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.environ.get("ARC_SOURCE", str(Path(__file__).resolve().parents[1])))
 from arc_cli.library import LibraryStore  # noqa: E402
+from arc_cli.procenv import child_env  # noqa: E402
 
 
 def main() -> int:
@@ -35,7 +36,7 @@ def main() -> int:
         argv.extend(["library", "acquisition", "poll", source_id, "--idempotency",
                      f"acquisition-poll:{source_id}:{time.time_ns()}", "--expected-revision", str(revision),
                      "--lock-scope", "library:source:" + source_id])
-        run = subprocess.run(argv, text=True, capture_output=True)
+        run = subprocess.run(argv, text=True, capture_output=True, env=child_env(arc_config=True))
         if run.returncode:
             # A single unavailable or malformed upstream must not starve unrelated
             # catalogs or the already-governed acquisition queue.  Preserve the
@@ -55,7 +56,7 @@ def main() -> int:
             argv.extend(["--session-file", session])
         argv.extend(["library", "acquisition", "run", "--idempotency", key,
                      "--expected-revision", str(revision), "--lock-scope", "library:acquisition"])
-        run = subprocess.run(argv, text=True, capture_output=True)
+        run = subprocess.run(argv, text=True, capture_output=True, env=child_env(arc_config=True))
         if run.returncode:
             sys.stderr.write(run.stderr or run.stdout)
             return run.returncode
@@ -64,8 +65,8 @@ def main() -> int:
         completed.append(data)
         if data.get("state") == "idle" or data.get("claimed") is False:
             break
-    smith_path = os.environ.get("ARC_INTEGRITY", "/home/q/home-cloud/arc/bin/arc-integrity")
-    smith = subprocess.run([smith_path, "scan"], text=True, capture_output=True)
+    smith_path = os.environ.get("ARC_INTEGRITY", os.path.expanduser("~/home-cloud/arc/bin/arc-integrity"))
+    smith = subprocess.run([smith_path, "scan"], text=True, capture_output=True, env=child_env(arc_config=True))
     if smith.returncode:
         sys.stderr.write(smith.stderr or smith.stdout)
         return smith.returncode
