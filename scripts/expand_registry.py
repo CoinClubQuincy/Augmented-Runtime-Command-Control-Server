@@ -1,9 +1,16 @@
 #!/usr/bin/env python3
-"""Idempotently add the whole-box surface manifest and typed routes.
+"""Historical, auditable registry migration — DO NOT RE-RUN against the current registry.
 
-This is kept as an auditable registry migration instead of hand-editing hundreds of
-JSON lines. It never discovers commands implicitly: every dynamic operation is still
-bounded by registry roots, repositories, endpoints, argument contracts, and policy.
+This script was the original migration that added the whole-box surface manifest and
+typed routes. The committed ``arc_cli/registry.json`` has since advanced to schema
+``arc.registry/v3`` with additional commands, routes and classifications that this
+migration does not reproduce. Re-running it would REGRESS the registry (revert the
+schema to v2 and drop newer entries). It is retained only as a provenance record and
+is not part of the build or CI. Edit ``arc_cli/registry.json`` directly, or add a new
+forward migration.
+
+It never discovers commands implicitly: every dynamic operation is still bounded by
+registry roots, repositories, endpoints, argument contracts, and policy.
 """
 from __future__ import annotations
 
@@ -433,7 +440,7 @@ def main() -> None:
         {"id": "junior-runtime", "path": "/srv/home-cloud/junior", "mode": "read", "deny": ["secrets", "*.key", "*.pem", "*.token"]},
     ]
     data["repositories"] = [
-        {"id": "leadr", "root": "{product}", "manager": "pnpm"},
+        {"id": "app", "root": "{product}", "manager": "pnpm"},
         {"id": "specimen-app", "root": "{home}/home-cloud/fleet/apps/specimen-app", "manager": "npm"},
     ]
     data["endpoints"] = [

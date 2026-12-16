@@ -3,7 +3,7 @@ set -eu
 
 # Root-only adapter: expose no exporter secrets, only the immutable facts Captain
 # needs to compare the live secret-bearing file with its approved baseline.
-source_file=/etc/bureauify/arc-exporter.env
+source_file="${ARC_EXPORTER_ENV:-/etc/arc/arc-exporter.env}"
 runtime_dir=/run/arc-integrity
 target=$runtime_dir/exporter-env.fingerprint
 

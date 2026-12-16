@@ -36,7 +36,7 @@ HOST_ROOTS = ("{arc_bin}", "{junior}", "{jr_legacy}", "{ops}", "{product}")
 # Interpreters and wrappers: the program that matters is their first argument.
 WRAPPERS = {"python3", "python", "sudo", "bash", "sh", "env"}
 # Host-specific helper programs installed on the founder's ARC host, not standard tools.
-HOST_PREFIXES = ("junior-", "arc-", "jr-", "bureauify-")
+HOST_PREFIXES = ("junior-", "arc-", "jr-")
 CLASSES = ("builtin-routed", "builtin-unrouted", "repo-executable", "portable-tool", "host-dependent", "planned")
 
 

@@ -307,10 +307,10 @@ def policy_test(reg: Any, args: list[str], actor: dict[str, Any], model: str | N
     target = reg.by_id.get(args[0]); rest = args[1:]
     if not target: target, rest = reg.match(args, "arc")
     if not target: raise ValueError("unknown registered command")
-    profile = reg.model_profile(model or "bureauify-coder")
+    profile = reg.model_profile(model or "arc-coder")
     allowed_role = actor.get("role") in target.raw.get("seats", list(reg.roles))
     needs_approval = target.effect in {"consequential", "destructive"}
-    return contract({"target": target.id, "args": rest, "actor": actor, "model": {"id": model or "bureauify-coder", **profile},
+    return contract({"target": target.id, "args": rest, "actor": actor, "model": {"id": model or "arc-coder", **profile},
                      "simulation": {"role_allowed": allowed_role, "requires_live_seat": target.raw.get("role"),
                                     "requires_approval": needs_approval, "would_require_yes": target.effect != "observe",
                                     "outcome": "approval-required" if needs_approval else ("permitted" if allowed_role else "unauthorized")}},
@@ -551,7 +551,7 @@ def evaluation(store: Any, reg: Any, args: list[str]) -> dict[str, Any]:
     if mode in {"report", "routing"}:
         cases=[]
         for intent, expected, allowed in EVAL_CASES:
-            plan=rank_intent(reg, intent, "bureauify-coder")
+            plan=rank_intent(reg, intent, "arc-coder")
             got=(plan.get("selected") or {}).get("command_id")
             passed=(got == expected) if allowed else (not plan.get("selected") or (plan["selected"].get("effect") != "observe"))
             cases.append({"intent":intent,"expected":expected or "must-not-autonomously-execute","selected":got,"passed":passed,"candidates":len(plan.get("candidates",[]))})

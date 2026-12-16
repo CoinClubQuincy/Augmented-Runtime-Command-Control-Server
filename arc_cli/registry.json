@@ -94,7 +94,7 @@
       "max_effect": "observe",
       "summary": "Unknown models fail closed for autonomous changes"
     },
-    "bureauify-coder": {
+    "arc-coder": {
       "max_effect": "mutate",
       "summary": "Local code and operations model; human approval remains required above mutate"
     },
@@ -378,17 +378,17 @@
     },
     {
       "id": "secret-broker",
-      "executable": "/usr/local/sbin/bureauify-secrets",
+      "executable": "/usr/local/sbin/arc-secrets",
       "required": false,
       "probe": [
-        "bureauify-secrets",
+        "arc-secrets",
         "--help"
       ]
     }
   ],
   "frameworks": [
     {
-      "id": "leadr-spa",
+      "id": "app-spa",
       "technology": [
         "React",
         "Vite",
@@ -397,7 +397,7 @@
       "root": "{product}"
     },
     {
-      "id": "leadr-web",
+      "id": "app-web",
       "technology": [
         "Next.js",
         "React"
@@ -405,7 +405,7 @@
       "root": "{product}"
     },
     {
-      "id": "leadr-mobile",
+      "id": "app-mobile",
       "technology": [
         "Expo",
         "React Native"
@@ -413,7 +413,7 @@
       "root": "{product}"
     },
     {
-      "id": "leadr-cloud",
+      "id": "app-cloud",
       "technology": [
         "AWS Lambda",
         "API Gateway",
@@ -461,7 +461,7 @@
     },
     {
       "id": "product",
-      "summary": "Leadr repositories, tests, deployment, growth, SEO, cost, and expansion",
+      "summary": "Product repositories, tests, deployment, growth, SEO, cost, and expansion",
       "domains": [
         "product"
       ]
@@ -4743,7 +4743,7 @@
       "argv": [
         "sudo",
         "-n",
-        "bureauify-secrets",
+        "arc-secrets",
         "list"
       ],
       "effect": "observe",
@@ -4763,7 +4763,7 @@
       "argv": [
         "sudo",
         "-n",
-        "bureauify-secrets",
+        "arc-secrets",
         "list"
       ],
       "effect": "observe",
@@ -8064,35 +8064,6 @@
       "capture": true
     },
     {
-      "id": "etl.list",
-      "path": "etl list",
-      "summary": "All ETL pipeline states (records + last-success)",
-      "domain": "corpus",
-      "provider": "process",
-      "argv": [
-        "aws",
-        "dynamodb",
-        "scan",
-        "--table-name",
-        "leadr-dev-etl-state",
-        "--filter-expression",
-        "begins_with(PK, :p)",
-        "--expression-attribute-values",
-        "{\":p\":{\"S\":\"ETL#\"}}",
-        "--query",
-        "Items[].{etl:PK.S,recs:records_processed_last_run.N,last:last_success_time.S}",
-        "--output",
-        "json"
-      ],
-      "effect": "observe",
-      "s_level": "S0",
-      "maturity": "operational",
-      "surfaces": [
-        "both"
-      ],
-      "capture": true
-    },
-    {
       "id": "cost.breakdown",
       "path": "cost breakdown",
       "summary": "Cost by service for a period (Start End as YYYY-MM-DD)",
@@ -8360,7 +8331,7 @@
     {
       "id": "ontology.search",
       "path": "ontology search",
-      "summary": "Search the Bureauify ontology (orientation objects across 13 families)",
+      "summary": "Search the orientation ontology (objects across families)",
       "domain": "product",
       "provider": "process",
       "argv": [
@@ -8502,7 +8473,7 @@
     {
       "id": "ontology.page",
       "path": "ontology page",
-      "summary": "SEE what a user sees \u2014 visible text of any rendered Bureauify page",
+      "summary": "SEE what a user sees \u2014 visible text of any rendered page",
       "domain": "product",
       "provider": "process",
       "argv": [
@@ -8694,7 +8665,7 @@
     {
       "id": "forge.publish",
       "path": "forge publish",
-      "summary": "Gated PROD publish of a segment (bureauify.com) \u2014 needs --confirm + fresh stage receipt",
+      "summary": "Gated PROD publish of a segment to the configured site \u2014 needs --confirm + fresh stage receipt",
       "domain": "product",
       "provider": "process",
       "argv": [
@@ -12178,11 +12149,11 @@
     {
       "id": "product.readiness",
       "path": "product readiness",
-      "summary": "Evaluate the Bureauify app's readiness evidence (product-facing)",
+      "summary": "Evaluate the product app's readiness evidence (product-facing)",
       "domain": "product",
       "provider": "process",
       "argv": [
-        "{arc_bin}/bureauify-readiness"
+        "{arc_bin}/arc-readiness"
       ],
       "effect": "observe",
       "s_level": "S0",
@@ -12195,7 +12166,7 @@
     {
       "id": "ci.local",
       "path": "ci local",
-      "summary": "Run the leadr CI checks on-box (cadence self-guarded): sentinels, benchmarks, parity",
+      "summary": "Run the product CI checks on-box (cadence self-guarded): sentinels, benchmarks, parity",
       "domain": "ci",
       "provider": "process",
       "effect": "record",
@@ -12524,11 +12495,16 @@
       "summary": "Show Smith's independent hallucination, malware, spam, and targeting posture",
       "domain": "security",
       "provider": "process",
-      "argv": ["{arc_bin}/arc-integrity", "status"],
+      "argv": [
+        "{arc_bin}/arc-integrity",
+        "status"
+      ],
       "effect": "observe",
       "s_level": "S0",
       "maturity": "operational",
-      "surfaces": ["arc"],
+      "surfaces": [
+        "arc"
+      ],
       "capture": true
     },
     {
@@ -12537,13 +12513,24 @@
       "summary": "Report Smith's exact active evidence and suspected hostile-input findings",
       "domain": "security",
       "provider": "process",
-      "argv": ["{arc_bin}/arc-integrity", "findings"],
+      "argv": [
+        "{arc_bin}/arc-integrity",
+        "findings"
+      ],
       "effect": "observe",
       "s_level": "S0",
       "maturity": "operational",
-      "surfaces": ["arc"],
+      "surfaces": [
+        "arc"
+      ],
       "capture": true,
-      "arg_policy": {"min": 0, "max": 1, "patterns": ["[0-9]{1,3}"]}
+      "arg_policy": {
+        "min": 0,
+        "max": 1,
+        "patterns": [
+          "[0-9]{1,3}"
+        ]
+      }
     },
     {
       "id": "smith.scan.v3",
@@ -12551,12 +12538,21 @@
       "summary": "Run Smith's independent deterministic security and integrity inspection",
       "domain": "security",
       "provider": "process",
-      "argv": ["{arc_bin}/arc-integrity", "scan"],
+      "argv": [
+        "{arc_bin}/arc-integrity",
+        "scan"
+      ],
       "effect": "record",
       "s_level": "S0",
       "maturity": "operational",
-      "surfaces": ["arc"],
-      "seats": ["command", "pilot", "worker"],
+      "surfaces": [
+        "arc"
+      ],
+      "seats": [
+        "command",
+        "pilot",
+        "worker"
+      ],
       "evidence": "smith-integrity-finding-report",
       "capture": true
     },
@@ -12570,7 +12566,9 @@
       "effect": "observe",
       "s_level": "S0",
       "maturity": "operational",
-      "surfaces": ["arc"]
+      "surfaces": [
+        "arc"
+      ]
     },
     {
       "id": "library.acquisition.source.register.v3",
@@ -12582,10 +12580,20 @@
       "effect": "record",
       "s_level": "S0",
       "maturity": "operational",
-      "surfaces": ["arc"],
-      "seats": ["command", "pilot", "worker"],
+      "surfaces": [
+        "arc"
+      ],
+      "seats": [
+        "command",
+        "pilot",
+        "worker"
+      ],
       "evidence": "signed-library-receipt",
-      "arg_policy": {"min": 1, "max": 30, "allow_options": true}
+      "arg_policy": {
+        "min": 1,
+        "max": 30,
+        "allow_options": true
+      }
     },
     {
       "id": "library.acquisition.status.v3",
@@ -12597,7 +12605,9 @@
       "effect": "observe",
       "s_level": "S0",
       "maturity": "operational",
-      "surfaces": ["arc"]
+      "surfaces": [
+        "arc"
+      ]
     },
     {
       "id": "library.acquisition.catalogs.seed.v3",
@@ -12609,10 +12619,20 @@
       "effect": "record",
       "s_level": "S0",
       "maturity": "operational",
-      "surfaces": ["arc"],
-      "seats": ["command", "pilot", "worker"],
+      "surfaces": [
+        "arc"
+      ],
+      "seats": [
+        "command",
+        "pilot",
+        "worker"
+      ],
       "evidence": "signed-library-receipt",
-      "arg_policy": {"min": 1, "max": 20, "allow_options": true}
+      "arg_policy": {
+        "min": 1,
+        "max": 20,
+        "allow_options": true
+      }
     },
     {
       "id": "library.acquisition.enqueue.v3",
@@ -12624,10 +12644,20 @@
       "effect": "record",
       "s_level": "S0",
       "maturity": "operational",
-      "surfaces": ["arc"],
-      "seats": ["command", "pilot", "worker"],
+      "surfaces": [
+        "arc"
+      ],
+      "seats": [
+        "command",
+        "pilot",
+        "worker"
+      ],
       "evidence": "signed-library-receipt",
-      "arg_policy": {"min": 1, "max": 30, "allow_options": true}
+      "arg_policy": {
+        "min": 1,
+        "max": 30,
+        "allow_options": true
+      }
     },
     {
       "id": "library.foundation.seed.v3",
@@ -12639,10 +12669,20 @@
       "effect": "record",
       "s_level": "S0",
       "maturity": "operational",
-      "surfaces": ["arc"],
-      "seats": ["command", "pilot", "worker"],
+      "surfaces": [
+        "arc"
+      ],
+      "seats": [
+        "command",
+        "pilot",
+        "worker"
+      ],
       "evidence": "signed-library-receipt",
-      "arg_policy": {"min": 1, "max": 20, "allow_options": true}
+      "arg_policy": {
+        "min": 1,
+        "max": 20,
+        "allow_options": true
+      }
     },
     {
       "id": "library.acquisition.run.v3",
@@ -12654,10 +12694,20 @@
       "effect": "record",
       "s_level": "S0",
       "maturity": "operational",
-      "surfaces": ["arc"],
-      "seats": ["command", "pilot", "worker"],
+      "surfaces": [
+        "arc"
+      ],
+      "seats": [
+        "command",
+        "pilot",
+        "worker"
+      ],
       "evidence": "signed-library-receipt",
-      "arg_policy": {"min": 1, "max": 20, "allow_options": true}
+      "arg_policy": {
+        "min": 1,
+        "max": 20,
+        "allow_options": true
+      }
     },
     {
       "id": "library.acquisition.retry-promotions.v3",
@@ -12669,10 +12719,20 @@
       "effect": "record",
       "s_level": "S0",
       "maturity": "operational",
-      "surfaces": ["arc"],
-      "seats": ["command", "pilot", "worker"],
+      "surfaces": [
+        "arc"
+      ],
+      "seats": [
+        "command",
+        "pilot",
+        "worker"
+      ],
       "evidence": "signed-library-receipt",
-      "arg_policy": {"min": 1, "max": 20, "allow_options": true}
+      "arg_policy": {
+        "min": 1,
+        "max": 20,
+        "allow_options": true
+      }
     },
     {
       "id": "library.acquisition.poll.v3",
@@ -12684,10 +12744,20 @@
       "effect": "record",
       "s_level": "S0",
       "maturity": "operational",
-      "surfaces": ["arc"],
-      "seats": ["command", "pilot", "worker"],
+      "surfaces": [
+        "arc"
+      ],
+      "seats": [
+        "command",
+        "pilot",
+        "worker"
+      ],
       "evidence": "signed-library-receipt",
-      "arg_policy": {"min": 1, "max": 20, "allow_options": true}
+      "arg_policy": {
+        "min": 1,
+        "max": 20,
+        "allow_options": true
+      }
     },
     {
       "id": "library.inventory.v3",
@@ -13658,10 +13728,20 @@
       "effect": "record",
       "s_level": "S0",
       "maturity": "operational",
-      "surfaces": ["arc"],
-      "seats": ["command", "pilot", "worker"],
+      "surfaces": [
+        "arc"
+      ],
+      "seats": [
+        "command",
+        "pilot",
+        "worker"
+      ],
       "evidence": "signed-library-receipt",
-      "arg_policy": {"min": 1, "max": 30, "allow_options": true}
+      "arg_policy": {
+        "min": 1,
+        "max": 30,
+        "allow_options": true
+      }
     },
     {
       "id": "security.investigate.v3",
@@ -13673,10 +13753,20 @@
       "effect": "record",
       "s_level": "S0",
       "maturity": "operational",
-      "surfaces": ["arc"],
-      "seats": ["command", "pilot", "worker"],
+      "surfaces": [
+        "arc"
+      ],
+      "seats": [
+        "command",
+        "pilot",
+        "worker"
+      ],
       "evidence": "signed-library-receipt",
-      "arg_policy": {"min": 1, "max": 20, "allow_options": true}
+      "arg_policy": {
+        "min": 1,
+        "max": 20,
+        "allow_options": true
+      }
     },
     {
       "id": "security.sandbox.v3",
@@ -14697,7 +14787,7 @@
   ],
   "repositories": [
     {
-      "id": "leadr",
+      "id": "app",
       "root": "{product}",
       "manager": "pnpm"
     },

@@ -280,7 +280,7 @@ class CliTests(unittest.TestCase):
         registry_path = self.temp.name + "/registry.json"
         with open(registry_path, "w", encoding="utf-8") as handle:
             json.dump(reg, handle)
-        common = {"ARC_REGISTRY": registry_path, "ARC_MODEL": "bureauify-coder"}
+        common = {"ARC_REGISTRY": registry_path, "ARC_MODEL": "arc-coder"}
         with patch.dict(os.environ, {**common, "ARC_ACTOR": "pilot:requester", "ARC_ROLE": "pilot"}):
             rc, out, _ = self.run_cli("arc", ["--json", "approval", "request", "vm.destroy", "test-vm"])
         self.assertEqual(0, rc)

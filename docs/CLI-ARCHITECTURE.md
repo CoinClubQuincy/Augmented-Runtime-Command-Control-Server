@@ -37,7 +37,7 @@ arc system status                 whole-box situation
 arc seat acquire planner          role concurrency
 arc work approve WO-0007          pilot action
 arc service logs ollama           provider-neutral operations
-arc product test --suite unit     leadr operation
+arc product test --suite unit     product operation
 arc fleet publish pi-node-01      governed device operation
 
 jr status                         Junior identity/runtime state
@@ -89,7 +89,7 @@ Rules:
 | `loop` | mode, initiatives, cadence, run history |
 | `governor` | resource state, queues, locks, budgets |
 | `company` | unified company doctrine, manifold ontology, automation authority, lifecycles, projections, growth |
-| `product` | leadr status, repo, build, lint, test, deploy gates |
+| `product` | product status, repo, build, lint, test, deploy gates |
 | `data` | AWS, GA4, GSC, logs, metrics, resources, costs |
 | `growth` / `seo` / `cost` | product operating truth |
 | `expansion` | coverage atlas and ETL expansion state |

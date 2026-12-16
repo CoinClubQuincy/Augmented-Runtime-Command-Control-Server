@@ -76,7 +76,7 @@ def identity(session_token: str | None = None, store: StateStore | None = None) 
 
 
 def model_identity() -> str:
-    return os.environ.get("ARC_MODEL", "bureauify-coder")
+    return os.environ.get("ARC_MODEL", "arc-coder")
 
 
 def expand(value: str) -> str:
@@ -87,7 +87,7 @@ def expand(value: str) -> str:
         "junior": os.environ.get("JUNIOR_ROOT", f"{home}/home-cloud/junior"),
         "jr_legacy": os.environ.get("JR_LEGACY", f"{home}/home-cloud/llm/jr.sh"),
         "ops": os.environ.get("OPS_ROOT", f"{home}/ops"),
-        "product": os.environ.get("ARC_PRODUCT", f"{home}/junior/repos/leadr"),
+        "product": os.environ.get("ARC_PRODUCT", f"{home}/repos/app"),
     }
     for key, replacement in vals.items():
         value = value.replace("{" + key + "}", replacement)

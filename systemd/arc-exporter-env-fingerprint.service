@@ -14,4 +14,4 @@ PrivateTmp=true
 ProtectHome=true
 ProtectSystem=strict
 RestrictAddressFamilies=AF_UNIX
-ReadOnlyPaths=/etc/bureauify/arc-exporter.env
+ReadOnlyPaths=/etc/arc/arc-exporter.env

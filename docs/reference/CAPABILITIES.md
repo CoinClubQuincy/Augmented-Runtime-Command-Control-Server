@@ -3,9 +3,9 @@
 Generated from `arc_cli/registry.json`; do not edit manually. Registry classification is not independent runtime verification.
 
 Schema: `arc.registry/v3`
-Registry Git blob: `c192b8283e6048295f16d379f9f904118621dbaa`
+Registry Git blob: `e571b05a80be77afeb2446c1d8e307d5f31dd57b`
 
-Commands: **705** (50 experimental, 611 operational, 44 planned).
+Commands: **704** (50 experimental, 610 operational, 44 planned).
 
 | Command ID | Command | Domain | Effect | Maturity |
 | --- | --- | --- | --- | --- |
@@ -195,7 +195,6 @@ Commands: **705** (50 experimental, 611 operational, 44 planned).
 | environment.history | environment history | library | observe | operational |
 | environment.search | environment search | library | observe | operational |
 | environment.show | environment show | library | observe | operational |
-| etl.list | etl list | corpus | observe | operational |
 | expansion.list | expansion list | product | observe | operational |
 | expansion.next | expansion next | product | observe | operational |
 | expansion.seed | expansion seed | product | record | operational |

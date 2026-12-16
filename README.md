@@ -102,7 +102,7 @@ You do not need to operate ARC to understand it. If you only have two minutes, r
 ## Capabilities and maturity
 
 <!-- ARC:CAPABILITY-SUMMARY:BEGIN -->
-**Registry inventory: 705 commands** (50 experimental, 611 operational, 44 planned). See [generated registry inventory](docs/reference/CAPABILITIES.md).
+**Registry inventory: 704 commands** (50 experimental, 610 operational, 44 planned). See [generated registry inventory](docs/reference/CAPABILITIES.md).
 <!-- ARC:CAPABILITY-SUMMARY:END -->
 
 | Area | What the repository contains | What must still be verified |

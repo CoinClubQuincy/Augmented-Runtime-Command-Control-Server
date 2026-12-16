@@ -1,7 +1,7 @@
 --- arc-captain.before
 +++ arc-captain.after
 @@
--    ("exporter-env", os.environ.get("ARC_EXPORTER_ENV", "/etc/bureauify/arc-exporter.env"), 0o600),
+-    ("exporter-env", os.environ.get("ARC_EXPORTER_ENV", "/etc/arc/arc-exporter.env"), 0o600),
 +    ("exporter-env", os.environ.get("ARC_EXPORTER_FINGERPRINT", "/run/arc-integrity/exporter-env.fingerprint"), 0o644),
 @@
 -    report = {}
