@@ -159,6 +159,16 @@ def exec_arguments(agent: str, system: str, settings: str) -> list[str]:
             "--system-prompt", system, "--", "Carry out the approved plan now."]
 
 
+def plan_summary(plan: str) -> str:
+    """The plan's first substantive line, shown to the owner with the approval (a bare heading such as
+    "Plan:" or Markdown decoration says nothing about the action)."""
+    for line in (plan or "").splitlines():
+        text = re.sub(r"^[\s#>*_`-]+|[\s*_`]+$", "", line)
+        if text and not re.fullmatch(r"(?i)(the\s+)?plan\s*:?", text):
+            return text[:160]
+    return "the plan"
+
+
 def result_text(stdout: str) -> str | None:
     """The agent's final reply from ``--output-format json``; None for an error or a CLI-written message."""
     try:
@@ -300,7 +310,7 @@ class Runtime:
                 {"id": "plan", "title": "Plan", "state": "done", "capability": CAPABILITY_ID},
                 {"id": "execute", "title": "Execute the approved plan", "state": step, "capability": CAPABILITY_ID}]}
         if r["state"] == "awaiting_approval":
-            first = r["plan"].strip().splitlines()[0][:160] if r["plan"].strip() else "the plan"
+            first = plan_summary(r["plan"])
             out["blockers"] = [{"kind": "approval", "approval_id": self.approval_id(oid),
                                 "detail": "Approve this exact plan to let the workspace agent write files:\n" + r["plan"][:2000],
                                 "action": {"capability": CAPABILITY_ID, "effect": "record",

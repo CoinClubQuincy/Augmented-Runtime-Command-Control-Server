@@ -261,6 +261,14 @@ class NativeRuntime(unittest.TestCase):
 
 
 class Units(unittest.TestCase):
+    def test_plan_summary_skips_headings(self):
+        from arc_cli.aip_native import plan_summary
+        self.assertEqual(plan_summary("Plan:\n\n1. Use Write to create `a.txt`."), "1. Use Write to create `a.txt`.")
+        self.assertEqual(plan_summary("## The plan\n- **Write** notes.md"), "Write** notes.md")
+        self.assertEqual(plan_summary("Create report.md with totals."), "Create report.md with totals.")
+        self.assertEqual(plan_summary("Plan:\n\n"), "the plan")
+        self.assertEqual(len(plan_summary("x" * 400)), 160)
+
     def test_result_text_rejects_errors_and_cli_messages(self):
         self.assertIsNone(aip_native.result_text('{"is_error": true, "result": "x"}'))
         self.assertIsNone(aip_native.result_text('{"result": "Not logged in · Please run /login"}'))
