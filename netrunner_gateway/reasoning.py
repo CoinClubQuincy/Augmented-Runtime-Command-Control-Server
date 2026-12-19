@@ -35,6 +35,7 @@ MAX_HISTORY = 120_000
 MAX_REPLY = 512 * 1024
 RUN_TIMEOUT = 300
 MODEL = "claude-code"
+SYNTHETIC = object()
 
 
 def chat_context(messages, max_characters=MAX_HISTORY):
@@ -78,7 +79,13 @@ def text_from_line(line):
     if not isinstance(event, dict):
         return None
     if event.get("type") == "assistant":
-        content = (event.get("message") or {}).get("content") or []
+        message = event.get("message") or {}
+        if not isinstance(message, dict):
+            return None
+        if message.get("model") == "<synthetic>":
+            # Written by the CLI itself (e.g. "Not logged in"), not by a model: never a reply.
+            return (SYNTHETIC, True)
+        content = message.get("content") or []
         parts = [c.get("text", "") for c in content if isinstance(c, dict) and c.get("type") == "text"]
         joined = "".join(p for p in parts if isinstance(p, str))
         return (joined, False) if joined else None
@@ -134,6 +141,9 @@ class AgentRunner:
                 if parsed is None:
                     continue
                 text, is_final = parsed
+                if text is SYNTHETIC:
+                    proc.kill()
+                    raise AgentError()
                 if is_final:
                     final = text
                     continue

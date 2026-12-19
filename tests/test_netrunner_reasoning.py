@@ -20,6 +20,10 @@ with open(log, "w") as f:
 prompt = sys.argv[-1]
 if "FAIL" in prompt:
     sys.exit(1)
+if "LOGGEDOUT" in prompt:
+    print(json.dumps({"type": "assistant", "message": {"model": "<synthetic>", "content": [{"type": "text", "text": "Not logged in"}]}}))
+    print(json.dumps({"type": "result", "result": "Not logged in", "is_error": False}))
+    sys.exit(0)
 if "SLOW" in prompt:
     time.sleep(2)
 print(json.dumps({"type": "system", "subtype": "init"}))
@@ -110,6 +114,11 @@ class ReasoningTests(unittest.TestCase):
 
     def test_failures_are_reported_not_faked(self):
         status, _, _ = self.chat([{"role": "user", "content": "FAIL"}])
+        self.assertEqual(status, 503)
+        status, _, raw = self.chat([{"role": "user", "content": "LOGGEDOUT"}])
+        self.assertEqual(status, 503, "a CLI-written message is not a model reply")
+        self.assertNotIn(b"Not logged in", raw)
+        status, _, raw = self.chat([{"role": "user", "content": "LOGGEDOUT"}], stream=True)
         self.assertEqual(status, 503)
         status, _, _ = self.chat([{"role": "system", "content": "only a system message"}])
         self.assertEqual(status, 400)
