@@ -237,6 +237,11 @@ class RenderingTests(unittest.TestCase):
         self.assertEqual(text_from_line('{"type":"result","is_error":true,"result":"secret path /x"}'),
                          ("[reasoning unavailable: the agent reported an error]", True))
         self.assertIsNone(text_from_line("not json"))
+        self.assertIn("--include-partial-messages", args)
+        delta = '{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hi"}}}'
+        self.assertEqual(text_from_line(delta), ("Hi", "delta"))
+        thinking = '{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"x"}}}'
+        self.assertIsNone(text_from_line(thinking))
         self.assertEqual(codex_arguments("/bin/codex", None)[-1], "-")
         self.assertFalse(any(a.startswith("developer_instructions") for a in codex_arguments("/bin/codex", None)))
         self.assertIsNone(codex_event('{"type":"item.completed","item":{"type":"command_execution","text":"x"}}'))

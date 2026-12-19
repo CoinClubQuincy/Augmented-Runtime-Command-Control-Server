@@ -23,6 +23,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -71,7 +72,7 @@ def chat_context(messages, max_characters=MAX_HISTORY):
 
 
 def agent_arguments(executable, system, prompt):
-    args = [executable, "-p", "--output-format", "stream-json", "--verbose",
+    args = [executable, "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
             "--tools", "", "--strict-mcp-config", "--permission-mode", "dontAsk",
             "--no-session-persistence"]
     if system:
@@ -127,6 +128,9 @@ def codex_event(line):
     return None
 
 
+DELTA = "delta"  # text_from_line's second value for a streamed partial chunk
+
+
 def text_from_line(line):
     """(text, final) from one stream-json line, or None."""
     try:
@@ -134,6 +138,13 @@ def text_from_line(line):
     except ValueError:
         return None
     if not isinstance(event, dict):
+        return None
+    if event.get("type") == "stream_event":
+        inner = event.get("event") or {}
+        delta = inner.get("delta") if isinstance(inner, dict) else None
+        if isinstance(delta, dict) and inner.get("type") == "content_block_delta" and delta.get("type") == "text_delta":
+            text = delta.get("text")
+            return (text, DELTA) if isinstance(text, str) and text else None
         return None
     if event.get("type") == "assistant":
         message = event.get("message") or {}
@@ -152,6 +163,38 @@ def text_from_line(line):
         result = event.get("result")
         return (result if isinstance(result, str) else "", True)
     return None
+
+
+def trace(message):
+    """Content-free timing diagnostics to the service journal (never prompt or reply text)."""
+    print(f"[reasoning] {message}", file=sys.stderr, flush=True)
+
+
+def trace_event(line, started):
+    try:
+        event = json.loads(line)
+    except ValueError:
+        return
+    if not isinstance(event, dict):
+        return
+    kind = event.get("type")
+    detail = event.get("subtype") or ""
+    if kind == "stream_event":
+        inner = event.get("event") or {}
+        name = inner.get("type") if isinstance(inner, dict) else None
+        if name in ("content_block_delta", "ping", None):
+            return  # per-token chunks: summarized by the run's end line instead
+        block = (inner.get("content_block") or {}).get("type", "") if isinstance(inner.get("content_block"), dict) else ""
+        detail = f"{name} {block}".strip()
+    if kind == "assistant":
+        message = event.get("message") or {}
+        types = [c.get("type") for c in (message.get("content") or []) if isinstance(c, dict)]
+        detail = ",".join(str(t) for t in types)
+    elif kind == "result":
+        detail = f"{detail} is_error={event.get('is_error')} api_ms={event.get('duration_api_ms')} turns={event.get('num_turns')}"
+    elif kind == "system" and detail not in ("init",):
+        detail = f"{detail} keys={sorted(k for k in event if k not in ('session_id', 'uuid'))}"
+    trace(f"+{time.monotonic() - started:.1f}s {kind} {detail}")
 
 
 def child_environment(home):
@@ -187,9 +230,12 @@ class AgentRunner:
                                 env=child_environment(self.home), text=True, bufsize=1)
         timer = threading.Timer(RUN_TIMEOUT, proc.kill)
         timer.start()
-        emitted, final, size = "", None, 0
+        emitted, final, size, streamed = "", None, 0, False
+        started = time.monotonic()
+        trace(f"run start system={len(system or '')}c prompt={len(prompt)}c")
         try:
             for line in proc.stdout:
+                trace_event(line, started)
                 size += len(line)
                 if size > 8 * MAX_REPLY:
                     proc.kill()
@@ -201,9 +247,16 @@ class AgentRunner:
                 if text is SYNTHETIC:
                     proc.kill()
                     raise AgentError()
+                if is_final == DELTA:
+                    streamed = True
+                    emitted += text
+                    on_text(text[:MAX_REPLY])
+                    continue
                 if is_final:
                     final = text
                     continue
+                if streamed:
+                    continue  # whole messages repeat text already streamed as deltas
                 # assistant events carry whole messages; emit only what is new
                 if text.startswith(emitted):
                     delta = text[len(emitted):]
@@ -217,6 +270,7 @@ class AgentRunner:
             timer.cancel()
             if proc.poll() is None:
                 proc.kill()
+        trace(f"run end +{time.monotonic() - started:.1f}s streamed={streamed} chars={len(emitted)} final={final is not None}")
         if final is not None and not emitted:
             on_text(final[:MAX_REPLY])
             emitted = final
