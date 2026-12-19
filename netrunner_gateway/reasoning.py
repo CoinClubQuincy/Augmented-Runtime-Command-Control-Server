@@ -1,5 +1,5 @@
-"""Opt-in NetRunner reasoning endpoint: a chat-completions surface over a locally installed,
-unmodified agent CLI, run with no tools. Bind loopback behind an authenticated TLS proxy.
+"""Opt-in NetRunner reasoning endpoint: a chat-completions surface over locally installed,
+unmodified agent CLIs (Claude Code; optionally Codex), run with no tools. Bind loopback behind an authenticated TLS proxy.
 
 NetRunner's assistant persona lives on the user's device; this endpoint is one of the reasoning
 resources it may use. It therefore carries the caller's whole conversation: the system message
@@ -11,7 +11,9 @@ Security properties (each is tested):
     owner-only file, never from the command line or environment;
   * reasoning only: the agent runs with no built-in tools, no MCP servers (not even the
     operator's), no session files, in an empty private working directory, stdin closed;
-  * the prompt is always the final argument after ``--``, never a flag;
+  * the prompt is always the final argument after ``--`` (Codex: on stdin), never a flag;
+  * Codex runs with every tool route disabled, a read-only sandbox, no user config or rules,
+    no session files; a missing Codex login is refused before anything runs;
   * bounded: request body, history size, reply size, run time and concurrent runs.
 """
 from __future__ import annotations
@@ -35,6 +37,13 @@ MAX_HISTORY = 120_000
 MAX_REPLY = 512 * 1024
 RUN_TIMEOUT = 300
 MODEL = "claude-code"
+CODEX_MODEL = "codex"
+# Codex tool routes, all disabled: a tool call then fails closed inside Codex.
+CODEX_DISABLED = ("shell_tool", "unified_exec", "apps", "browser_use", "browser_use_external",
+                  "browser_use_full_cdp_access", "computer_use", "image_generation", "plugins",
+                  "remote_plugin", "plugin_sharing", "multi_agent", "hooks", "goals", "in_app_browser",
+                  "code_mode_host", "skill_mcp_dependency_install", "skill_search", "tool_suggest",
+                  "workspace_dependencies", "shell_snapshot", "personality")
 SYNTHETIC = object()
 
 
@@ -68,6 +77,54 @@ def agent_arguments(executable, system, prompt):
     if system:
         args += ["--system-prompt", system]
     return args + ["--", prompt]
+
+
+def toml_string(value):
+    """A TOML basic string for a ``-c key=value`` override."""
+    out = []
+    for ch in value:
+        if ch in '"\\':
+            out.append("\\" + ch)
+        elif ord(ch) < 0x20 or ord(ch) == 0x7F:
+            out.append("\\u%04X" % ord(ch))
+        elif 0xD800 <= ord(ch) <= 0xDFFF:
+            out.append("\uFFFD")
+        else:
+            out.append(ch)
+    return '"' + "".join(out) + '"'
+
+
+def codex_arguments(executable, system):
+    """Codex argv; the prompt is written to stdin (the trailing ``-``)."""
+    args = [executable, "exec", "--json", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config",
+            "--ignore-rules", "--sandbox", "read-only", "-c", 'approval_policy="never"',
+            "-c", 'web_search="disabled"']
+    for feature in CODEX_DISABLED:
+        args += ["--disable", feature]
+    if system:
+        args += ["-c", "developer_instructions=" + toml_string(system)]
+    return args + ["-"]
+
+
+def codex_event(line):
+    """("message", text) | ("done", None) | ("failed", None) | None for one Codex JSON line."""
+    try:
+        event = json.loads(line)
+    except ValueError:
+        return None
+    if not isinstance(event, dict):
+        return None
+    kind = event.get("type")
+    if kind == "item.completed":
+        item = event.get("item") or {}
+        if isinstance(item, dict) and item.get("type") == "agent_message" and isinstance(item.get("text"), str):
+            return ("message", item["text"])
+        return None
+    if kind == "turn.completed":
+        return ("done", None)
+    if kind == "turn.failed":
+        return ("failed", None)
+    return None
 
 
 def text_from_line(line):
@@ -106,10 +163,10 @@ def child_environment(home):
 class AgentRunner:
     """Runs the agent CLI once per request and yields reply text."""
 
-    def __init__(self, executable, home, max_concurrent=2):
+    def __init__(self, executable, home, max_concurrent=2, slots=None):
         self.executable = executable
         self.home = home
-        self.slots = threading.BoundedSemaphore(max_concurrent)
+        self.slots = slots or threading.BoundedSemaphore(max_concurrent)
 
     def run(self, system, prompt, on_text):
         if not self.slots.acquire(blocking=False):
@@ -168,6 +225,54 @@ class AgentRunner:
         return emitted[:MAX_REPLY]
 
 
+class CodexRunner(AgentRunner):
+    """Runs Codex (signed in with the owner's ChatGPT subscription) once per request."""
+
+    def logged_in(self):
+        return os.path.isfile(os.path.join(self.home, ".codex", "auth.json"))
+
+    def _run(self, system, prompt, on_text, work):
+        if not self.logged_in():
+            raise AgentError()
+        proc = subprocess.Popen(codex_arguments(self.executable, system), cwd=work,
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                env=child_environment(self.home), text=True, bufsize=1)
+        timer = threading.Timer(RUN_TIMEOUT, proc.kill)
+        timer.start()
+        last, done, size = None, False, 0
+        try:
+            try:
+                proc.stdin.write(prompt)
+                proc.stdin.close()
+            except (BrokenPipeError, OSError):
+                raise AgentError()
+            for line in proc.stdout:
+                size += len(line)
+                if size > 8 * MAX_REPLY:
+                    proc.kill()
+                    break
+                parsed = codex_event(line)
+                if parsed is None:
+                    continue
+                kind, text = parsed
+                if kind == "message":
+                    last = text  # earlier messages are progress notes; the last one is the reply
+                elif kind == "done":
+                    done = True
+                elif kind == "failed":
+                    proc.kill()
+                    raise AgentError()
+            proc.wait(timeout=10)
+        finally:
+            timer.cancel()
+            if proc.poll() is None:
+                proc.kill()
+        if not done or not last:
+            raise AgentError()
+        on_text(last[:MAX_REPLY])
+        return last[:MAX_REPLY]
+
+
 class BusyError(Exception):
     pass
 
@@ -176,7 +281,9 @@ class AgentError(Exception):
     pass
 
 
-def handler_for(token, runner):
+def handler_for(token, runners):
+    if not isinstance(runners, dict):
+        runners = {MODEL: runners}
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "NetRunnerReasoning"
@@ -204,7 +311,8 @@ def handler_for(token, runner):
             if not self.authenticated():
                 return self.reply(401, {"error": {"message": "unauthorized"}})
             if self.path.rstrip("/") in ("/v1/models", "/models"):
-                return self.reply(200, {"object": "list", "data": [{"id": MODEL, "object": "model", "owned_by": "netrunner"}]})
+                return self.reply(200, {"object": "list", "data": [
+                    {"id": m, "object": "model", "owned_by": "netrunner"} for m in runners]})
             return self.reply(404, {"error": {"message": "not found"}})
 
         def do_POST(self):
@@ -221,7 +329,9 @@ def handler_for(token, runner):
                     raise ValueError
             except (ValueError, TypeError):
                 return self.reply(400, {"error": {"message": "invalid request"}})
-            if body.get("model", MODEL) != MODEL:
+            model = body.get("model", MODEL)
+            runner = runners.get(model) if isinstance(model, str) else None
+            if runner is None:
                 return self.reply(404, {"error": {"message": "unknown model"}})
             system, prompt = chat_context(body.get("messages"))
             if prompt is None:
@@ -229,18 +339,18 @@ def handler_for(token, runner):
             stream = body.get("stream") is True
             created, rid = int(time.time()), "chatcmpl-" + uuid.uuid4().hex
             if stream:
-                return self.stream(system, prompt, created, rid)
+                return self.stream(runner, model, system, prompt, created, rid)
             try:
                 text = runner.run(system, prompt, lambda _t: None)
             except BusyError:
                 return self.reply(429, {"error": {"message": "busy"}})
             except (AgentError, OSError, subprocess.SubprocessError):
                 return self.reply(503, {"error": {"message": "reasoning unavailable"}})
-            self.reply(200, {"id": rid, "object": "chat.completion", "created": created, "model": MODEL,
+            self.reply(200, {"id": rid, "object": "chat.completion", "created": created, "model": model,
                              "choices": [{"index": 0, "finish_reason": "stop",
                                           "message": {"role": "assistant", "content": text}}]})
 
-        def stream(self, system, prompt, created, rid):
+        def stream(self, runner, model, system, prompt, created, rid):
             started = False
 
             def start():
@@ -255,7 +365,7 @@ def handler_for(token, runner):
 
             def send(delta, finish=None):
                 start()
-                chunk = {"id": rid, "object": "chat.completion.chunk", "created": created, "model": MODEL,
+                chunk = {"id": rid, "object": "chat.completion.chunk", "created": created, "model": model,
                          "choices": [{"index": 0, "delta": ({"content": delta} if delta else {}), "finish_reason": finish}]}
                 self.wfile.write(b"data: " + json.dumps(chunk).encode() + b"\n\n")
                 self.wfile.flush()
@@ -280,6 +390,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--token-file", type=Path, required=True, help="owner-only file holding the endpoint token")
     parser.add_argument("--agent", required=True, type=Path, help="absolute path of the agent CLI")
+    parser.add_argument("--codex", type=Path, help="absolute path of the Codex CLI (optional; adds model 'codex')")
     parser.add_argument("--port", type=int, default=8790)
     parser.add_argument("--max-concurrent", type=int, default=2)
     args = parser.parse_args()
@@ -288,8 +399,14 @@ def main():
     token = read_private(args.token_file)
     if len(token) < 32 or any(c.isspace() for c in token):
         parser.error("endpoint token must be at least 32 non-whitespace characters")
-    runner = AgentRunner(str(args.agent), os.environ.get("HOME", "/nonexistent"), args.max_concurrent)
-    with ThreadingHTTPServer(("127.0.0.1", args.port), handler_for(token, runner)) as server:
+    if args.codex is not None and (not args.codex.is_absolute() or not os.access(args.codex, os.X_OK)):
+        parser.error("--codex must be an absolute path to an executable")
+    home = os.environ.get("HOME", "/nonexistent")
+    slots = threading.BoundedSemaphore(args.max_concurrent)
+    runners = {MODEL: AgentRunner(str(args.agent), home, slots=slots)}
+    if args.codex is not None:
+        runners[CODEX_MODEL] = CodexRunner(str(args.codex), home, slots=slots)
+    with ThreadingHTTPServer(("127.0.0.1", args.port), handler_for(token, runners)) as server:
         server.daemon_threads = True
         server.serve_forever()
 

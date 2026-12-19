@@ -8,7 +8,8 @@ import unittest
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
-from netrunner_gateway.reasoning import AgentRunner, agent_arguments, chat_context, handler_for, text_from_line
+from netrunner_gateway.reasoning import (AgentRunner, CodexRunner, agent_arguments, chat_context, codex_arguments,
+                                         codex_event, handler_for, text_from_line, toml_string)
 
 TOKEN = "t" * 40
 
@@ -32,6 +33,24 @@ print(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", 
 print(json.dumps({"type": "result", "result": "Hello, I am Stella.", "is_error": False}))
 '''
 
+FAKE_CODEX = r'''#!/usr/bin/env python3
+import json, os, sys
+prompt = sys.stdin.read()
+with open(os.environ.get("HOME") + "/codex-argv.json", "w") as f:
+    json.dump({"argv": sys.argv[1:], "cwd": os.getcwd(), "prompt": prompt}, f)
+print(json.dumps({"type": "thread.started", "thread_id": "x"}))
+print(json.dumps({"type": "turn.started"}))
+if "FAIL" in prompt:
+    print(json.dumps({"type": "turn.failed", "error": {"message": "401 Unauthorized at /home/q"}}))
+    sys.exit(0)
+print(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": "I'll run the command now."}}))
+print(json.dumps({"type": "item.completed", "item": {"type": "error", "message": "tool disabled"}}))
+print(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": "I am Stella, through Codex."}}))
+if "NODONE" in prompt:
+    sys.exit(0)
+print(json.dumps({"type": "turn.completed", "usage": {}}))
+'''
+
 
 class ReasoningTests(unittest.TestCase):
     def setUp(self):
@@ -40,7 +59,11 @@ class ReasoningTests(unittest.TestCase):
         self.agent.write_text(FAKE_AGENT)
         self.agent.chmod(self.agent.stat().st_mode | stat.S_IXUSR)
         self.runner = AgentRunner(str(self.agent), self.home, max_concurrent=1)
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler_for(TOKEN, self.runner))
+        codex = Path(self.home) / "codex"
+        codex.write_text(FAKE_CODEX)
+        codex.chmod(codex.stat().st_mode | stat.S_IXUSR)
+        self.codex = CodexRunner(str(codex), self.home, slots=self.runner.slots)
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler_for(TOKEN, {"claude-code": self.runner, "codex": self.codex}))
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
 
@@ -77,7 +100,7 @@ class ReasoningTests(unittest.TestCase):
     def test_models(self):
         status, _, raw = self.request("GET", "/v1/models")
         self.assertEqual(status, 200)
-        self.assertEqual([m["id"] for m in json.loads(raw)["data"]], ["claude-code"])
+        self.assertEqual([m["id"] for m in json.loads(raw)["data"]], ["claude-code", "codex"])
 
     def test_persona_and_history_reach_the_agent_with_no_tools(self):
         status, _, raw = self.chat([
@@ -127,6 +150,60 @@ class ReasoningTests(unittest.TestCase):
         status, _, _ = self.request("POST", "/v1/chat/completions", ["not", "an", "object"])
         self.assertEqual(status, 400)
 
+    def codex_login(self):
+        os.makedirs(Path(self.home) / ".codex", exist_ok=True)
+        (Path(self.home) / ".codex" / "auth.json").write_text("{}")
+
+    def codex_chat(self, messages, stream=False):
+        return self.request("POST", "/v1/chat/completions", {"model": "codex", "messages": messages, "stream": stream})
+
+    def test_codex_refused_before_running_when_not_logged_in(self):
+        status, _, _ = self.codex_chat([{"role": "user", "content": "hi"}])
+        self.assertEqual(status, 503)
+        self.assertFalse((Path(self.home) / "codex-argv.json").exists(), "nothing ran without a Codex login")
+
+    def test_codex_persona_history_and_contained_tools(self):
+        self.codex_login()
+        status, _, raw = self.codex_chat([
+            {"role": "system", "content": 'You are "Stella".\nBe critical.'},
+            {"role": "user", "content": "My dog is Rex."},
+            {"role": "assistant", "content": "Noted."},
+            {"role": "user", "content": "--help What is my dog called?"}])
+        self.assertEqual(status, 200)
+        body = json.loads(raw)
+        self.assertEqual(body["model"], "codex")
+        self.assertEqual(body["choices"][0]["message"]["content"], "I am Stella, through Codex.", "only the final message")
+        seen = json.loads((Path(self.home) / "codex-argv.json").read_text())
+        argv = seen["argv"]
+        self.assertEqual(argv[:2], ["exec", "--json"])
+        self.assertEqual(argv[-1], "-", "the prompt comes from stdin, never argv")
+        self.assertEqual(argv[argv.index("--sandbox") + 1], "read-only")
+        for flag in ("--ephemeral", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check"):
+            self.assertIn(flag, argv)
+        disabled = {argv[i + 1] for i, a in enumerate(argv) if a == "--disable"}
+        for feature in ("shell_tool", "unified_exec", "code_mode_host", "apps", "browser_use", "computer_use",
+                        "plugins", "multi_agent", "hooks"):
+            self.assertIn(feature, disabled)
+        self.assertIn('approval_policy="never"', argv)
+        self.assertIn('web_search="disabled"', argv)
+        self.assertIn('developer_instructions="You are \\"Stella\\".\\u000ABe critical."', argv)
+        self.assertNotIn("Rex", " ".join(argv), "history never travels in argv")
+        self.assertIn("Owner: My dog is Rex.", seen["prompt"])
+        self.assertTrue(seen["prompt"].endswith("The owner's new message:\n--help What is my dog called?"))
+        self.assertTrue(os.path.basename(seen["cwd"]).startswith("nr-reason-"))
+
+    def test_codex_failures_are_reported_not_faked(self):
+        self.codex_login()
+        status, _, raw = self.codex_chat([{"role": "user", "content": "FAIL"}])
+        self.assertEqual(status, 503)
+        self.assertNotIn(b"/home/q", raw)
+        self.assertEqual(self.codex_chat([{"role": "user", "content": "NODONE"}])[0], 503, "an unfinished turn is no reply")
+        status, ctype, raw = self.codex_chat([{"role": "user", "content": "hi"}], stream=True)
+        self.assertEqual(status, 200)
+        events = [l[6:] for l in raw.decode().split("\n") if l.startswith("data: ")]
+        self.assertEqual("".join(json.loads(e)["choices"][0]["delta"].get("content", "") for e in events[:-1]),
+                         "I am Stella, through Codex.")
+
     def test_concurrency_is_bounded(self):
         results = []
         slow = threading.Thread(target=lambda: results.append(self.chat([{"role": "user", "content": "SLOW"}])[0]))
@@ -160,6 +237,11 @@ class RenderingTests(unittest.TestCase):
         self.assertEqual(text_from_line('{"type":"result","is_error":true,"result":"secret path /x"}'),
                          ("[reasoning unavailable: the agent reported an error]", True))
         self.assertIsNone(text_from_line("not json"))
+        self.assertEqual(codex_arguments("/bin/codex", None)[-1], "-")
+        self.assertFalse(any(a.startswith("developer_instructions") for a in codex_arguments("/bin/codex", None)))
+        self.assertIsNone(codex_event('{"type":"item.completed","item":{"type":"command_execution","text":"x"}}'))
+        self.assertEqual(codex_event('{"type":"turn.failed"}'), ("failed", None))
+        self.assertEqual(toml_string('a"b\\c\n\x7f'), '"a\\"b\\\\c\\u000A\\u007F"')
 
 
 if __name__ == "__main__":
