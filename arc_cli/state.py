@@ -175,6 +175,14 @@ class StateStore:
             CREATE TABLE IF NOT EXISTS factory_agents (id TEXT PRIMARY KEY, kind TEXT NOT NULL, state TEXT NOT NULL, capabilities_json TEXT NOT NULL, budget_json TEXT NOT NULL, current_task TEXT, last_heartbeat_at TEXT, last_receipt TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS factory_jobs (id TEXT PRIMARY KEY, command_id TEXT NOT NULL, state TEXT NOT NULL, requested_by TEXT NOT NULL, assigned_to TEXT, input_json TEXT NOT NULL, policy_json TEXT NOT NULL, verification TEXT NOT NULL, rollback TEXT NOT NULL, handoff_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS factory_handoffs (id TEXT PRIMARY KEY, job_id TEXT, from_agent TEXT NOT NULL, to_agent TEXT, state TEXT NOT NULL, payload_json TEXT NOT NULL, expires_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS factory_deliveries (
+              id TEXT PRIMARY KEY, idempotency_key TEXT NOT NULL UNIQUE, job_id TEXT,
+              target_agent TEXT NOT NULL, payload_json TEXT NOT NULL, state TEXT NOT NULL,
+              attempts INTEGER NOT NULL DEFAULT 0, lease_until TEXT, last_error TEXT,
+              created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS factory_deliveries_target_state
+              ON factory_deliveries(target_agent, state, updated_at);
             CREATE TABLE IF NOT EXISTS factory_halts (scope TEXT PRIMARY KEY, state TEXT NOT NULL, reason TEXT NOT NULL, created_by TEXT NOT NULL, created_at TEXT NOT NULL, released_at TEXT);
             CREATE TABLE IF NOT EXISTS factory_capabilities (id TEXT PRIMARY KEY, agent_id TEXT NOT NULL REFERENCES factory_agents(id), job_id TEXT, capability TEXT NOT NULL, scope TEXT NOT NULL, expires_at TEXT NOT NULL, revoked_at TEXT, created_at TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS factory_job_receipts (id TEXT PRIMARY KEY, job_id TEXT NOT NULL REFERENCES factory_jobs(id), kind TEXT NOT NULL, state TEXT NOT NULL, verifier TEXT NOT NULL, evidence_json TEXT NOT NULL, evidence_sha256 TEXT NOT NULL, created_at TEXT NOT NULL);
@@ -508,6 +516,94 @@ class StateStore:
         with self.db: changed=self.db.execute("UPDATE factory_handoffs SET to_agent=?,state='accepted',updated_at=? WHERE id=? AND state='offered'",(agent,_now(),hid)).rowcount
         if not changed:raise ValueError("handoff unavailable")
         return self.handoff(hid) or {}
+
+    def enqueue_delivery(self, target_agent: str, payload: dict[str, Any],
+                         job_id: str | None = None, idempotency_key: str | None = None) -> dict[str, Any]:
+        agent = self.agent(target_agent)
+        if not agent or agent["state"] not in {"active", "draining"}:
+            raise ValueError("target agent is not registered")
+        if not isinstance(payload, dict) or not payload:
+            raise ValueError("delivery payload must be a non-empty object")
+        safe = _redact(payload)
+        key = idempotency_key or hashlib.sha256(json.dumps(
+            {"target": target_agent, "job": job_id, "payload": safe},
+            sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        existing = self.db.execute(
+            "SELECT id FROM factory_deliveries WHERE idempotency_key=?", (key,)).fetchone()
+        if existing:
+            return self.delivery(existing[0]) or {}
+        ident, now = "DLV-" + uuid.uuid4().hex[:12], _now()
+        with self.db:
+            self.db.execute(
+                "INSERT INTO factory_deliveries VALUES (?,?,?,?,?,'queued',0,NULL,NULL,?,?)",
+                (ident, key, job_id, target_agent, json.dumps(safe), now, now))
+            self.event("factory.delivery.queued", {
+                "delivery_id": ident, "target_agent": target_agent, "job_id": job_id})
+        return self.delivery(ident) or {}
+
+    def delivery(self, delivery_id: str) -> dict[str, Any] | None:
+        row = self.db.execute("SELECT * FROM factory_deliveries WHERE id=?", (delivery_id,)).fetchone()
+        if not row: return None
+        value = dict(row)
+        value["payload"] = json.loads(value.pop("payload_json"))
+        return value
+
+    def _requeue_expired_deliveries(self, now: str) -> None:
+        rows = self.db.execute(
+            "SELECT id, attempts FROM factory_deliveries WHERE state='leased' AND lease_until<?", (now,)).fetchall()
+        for row in rows:
+            target = "dead" if row[1] >= 5 else "queued"
+            self.db.execute(
+                "UPDATE factory_deliveries SET state=?, lease_until=NULL, last_error=?, updated_at=? WHERE id=?",
+                (target, "lease expired", now, row[0]))
+            self.event("factory.delivery.expired", {"delivery_id": row[0], "state": target})
+
+    def pull_deliveries(self, target_agent: str, limit: int = 10, lease_seconds: int = 300) -> list[dict[str, Any]]:
+        if not self.agent(target_agent): raise ValueError("unknown target agent")
+        if not 1 <= limit <= 50 or not 30 <= lease_seconds <= 3600:
+            raise ValueError("invalid delivery pull bounds")
+        now_dt = dt.datetime.now(dt.timezone.utc)
+        now, lease_until = now_dt.isoformat(), (now_dt + dt.timedelta(seconds=lease_seconds)).isoformat()
+        with self.db:
+            self._requeue_expired_deliveries(now)
+            rows = self.db.execute(
+                "SELECT id FROM factory_deliveries WHERE target_agent=? AND state='queued' "
+                "ORDER BY created_at LIMIT ?", (target_agent, limit)).fetchall()
+            result = []
+            for row in rows:
+                changed = self.db.execute(
+                    "UPDATE factory_deliveries SET state='leased', attempts=attempts+1, lease_until=?, updated_at=? "
+                    "WHERE id=? AND state='queued'", (lease_until, now, row[0])).rowcount
+                if changed:
+                    self.event("factory.delivery.leased", {"delivery_id": row[0], "target_agent": target_agent})
+                    result.append(self.delivery(row[0]))
+        return result
+
+    def acknowledge_delivery(self, delivery_id: str, target_agent: str) -> dict[str, Any]:
+        now = _now()
+        with self.db:
+            changed = self.db.execute(
+                "UPDATE factory_deliveries SET state='acknowledged', lease_until=NULL, updated_at=? "
+                "WHERE id=? AND target_agent=? AND state='leased'", (now, delivery_id, target_agent)).rowcount
+            if not changed: raise ValueError("delivery is not leased to this agent")
+            self.event("factory.delivery.acknowledged", {"delivery_id": delivery_id, "target_agent": target_agent})
+        return self.delivery(delivery_id) or {}
+
+    def fail_delivery(self, delivery_id: str, target_agent: str, error: str,
+                      retryable: bool = True) -> dict[str, Any]:
+        if not isinstance(error, str) or not error.strip(): raise ValueError("delivery error is required")
+        now = _now()
+        with self.db:
+            row = self.db.execute(
+                "SELECT attempts FROM factory_deliveries WHERE id=? AND target_agent=? AND state='leased'",
+                (delivery_id, target_agent)).fetchone()
+            if not row: raise ValueError("delivery is not leased to this agent")
+            state = "queued" if retryable and row[0] < 5 else "dead"
+            self.db.execute(
+                "UPDATE factory_deliveries SET state=?, lease_until=NULL, last_error=?, updated_at=? WHERE id=?",
+                (state, error[:500], now, delivery_id))
+            self.event("factory.delivery.failed", {"delivery_id": delivery_id, "state": state})
+        return self.delivery(delivery_id) or {}
 
     def acquire_lock(self, resource: str, request_id: str, actor_id: str, ttl_seconds: int) -> None:
         now = dt.datetime.now(dt.timezone.utc)
