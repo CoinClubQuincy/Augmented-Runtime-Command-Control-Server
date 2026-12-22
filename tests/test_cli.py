@@ -217,6 +217,34 @@ class CliTests(unittest.TestCase):
             self.assertEqual(1, status["job_counts"]["queued"])
             self.assertEqual(job["id"], status["jobs"][0]["id"])
 
+    def test_h1_policy_is_digest_bound_and_fail_closed(self):
+        from arc_cli.release_policy import ReleasePolicyError, check_release, load_policy, policy_digest
+        policy_path = Path("ops/standing/H-1.json")
+        policy = load_policy(policy_path)
+        self.assertEqual("inactive", policy["status"])
+        self.assertEqual(policy_digest(policy), policy["sha256"])
+        candidate = {field: True for field in (
+            "commit_on_master", "checkout_clean", "review_passed", "tests_passed",
+            "ci_clean", "dry_run_planned", "dry_run_baseline_matches",
+            "affected_component_only", "rollback_verified", "deploy_lock_free",
+            "disk_headroom_ok")}
+        candidate.update({"component": "backend", "commit": "abc", "ci_failed_checks": []})
+        with self.assertRaises(ReleasePolicyError):
+            check_release(policy, candidate)
+
+    def test_h1_rejects_unlisted_ci_failure_even_when_active(self):
+        from arc_cli.release_policy import ReleasePolicyError, check_release, load_policy
+        policy = load_policy("ops/standing/H-1.json")
+        policy["status"] = "active"
+        candidate = {field: True for field in (
+            "commit_on_master", "checkout_clean", "review_passed", "tests_passed",
+            "ci_clean", "dry_run_planned", "dry_run_baseline_matches",
+            "affected_component_only", "rollback_verified", "deploy_lock_free",
+            "disk_headroom_ok")}
+        candidate.update({"component": "backend", "commit": "abc", "ci_failed_checks": ["unknown-check"]})
+        with self.assertRaises(ReleasePolicyError):
+            check_release(policy, candidate)
+
     def test_bounded_session_resolves_role_and_revokes(self):
         rc, out, _ = self.run_cli(
             "arc", ["--json", "identity", "session", "issue", "copilot:junior-test", "copilot", "1"]
