@@ -636,24 +636,6 @@ def broker(store: Any, actor: dict[str, Any], op: str, args: list[str]) -> dict[
     if op=="handoff-accept":
         if len(args)!=1: raise ValueError("usage: broker handoff-accept <HOF-ID>")
         return contract({"handoff":store.accept_handoff(args[0],actor["id"])},[trust("arc-cli-ledger")])
-    if op=="delivery-create":
-        if len(args) < 3: raise ValueError("usage: broker delivery-create <agent-id> <payload-json> <job-id|->")
-        try: payload = json.loads(args[1])
-        except json.JSONDecodeError as exc: raise ValueError("payload must be valid JSON") from exc
-        job_id = None if args[2] == "-" else args[2]
-        return contract({"delivery": store.enqueue_delivery(args[0], payload, job_id)}, [trust("arc-cli-ledger")])
-    if op=="delivery-pull":
-        if len(args) > 2: raise ValueError("usage: broker delivery-pull [limit] [lease-seconds]")
-        limit, lease = (int(args[0]) if args else 10), (int(args[1]) if len(args) == 2 else 300)
-        return contract({"deliveries": store.pull_deliveries(actor["id"], limit, lease)}, [trust("arc-cli-ledger")])
-    if op=="delivery-ack":
-        if len(args) != 1: raise ValueError("usage: broker delivery-ack <DLV-ID>")
-        return contract({"delivery": store.acknowledge_delivery(args[0], actor["id"])}, [trust("arc-cli-ledger")])
-    if op=="delivery-fail":
-        if len(args) < 2: raise ValueError("usage: broker delivery-fail <DLV-ID> <error> [--no-retry]")
-        retryable = "--no-retry" not in args[2:]
-        error = " ".join(x for x in args[1:] if x != "--no-retry")
-        return contract({"delivery": store.fail_delivery(args[0], actor["id"], error, retryable)}, [trust("arc-cli-ledger")])
     raise ValueError("unknown broker operation")
 
 

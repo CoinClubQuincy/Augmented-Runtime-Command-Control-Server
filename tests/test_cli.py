@@ -251,35 +251,6 @@ class CliTests(unittest.TestCase):
             self.assertEqual([job["id"]], result["interrupted_jobs"])
             self.assertEqual("interrupted", store.job(job["id"])["state"])
 
-    def test_factory_delivery_is_idempotent_and_acknowledged(self):
-        with patch.dict(os.environ, {"ARC_CLI_STATE": self.temp.name + "/factory.sqlite3"}):
-            store = StateStore()
-            self.addCleanup(store.close)
-            store.register_agent("agent:test", "worker", ["observe"], {"max_jobs": 1})
-            first = store.enqueue_delivery("agent:test", {"command": "search", "scope": "web"},
-                                           idempotency_key="delivery-one")
-            duplicate = store.enqueue_delivery("agent:test", {"different": True},
-                                               idempotency_key="delivery-one")
-            self.assertEqual(first["id"], duplicate["id"])
-            pulled = store.pull_deliveries("agent:test", limit=1, lease_seconds=30)
-            self.assertEqual(1, len(pulled))
-            self.assertEqual("leased", pulled[0]["state"])
-            acknowledged = store.acknowledge_delivery(first["id"], "agent:test")
-            self.assertEqual("acknowledged", acknowledged["state"])
-
-    def test_factory_delivery_failure_retries_then_dead_letters(self):
-        with patch.dict(os.environ, {"ARC_CLI_STATE": self.temp.name + "/factory.sqlite3"}):
-            store = StateStore()
-            self.addCleanup(store.close)
-            store.register_agent("agent:test", "worker", ["observe"], {"max_jobs": 1})
-            delivery = store.enqueue_delivery("agent:test", {"command": "search"})
-            for _ in range(5):
-                pulled = store.pull_deliveries("agent:test", limit=1, lease_seconds=30)
-                self.assertEqual(1, len(pulled))
-                delivery = store.fail_delivery(delivery["id"], "agent:test", "temporary failure")
-            self.assertEqual("dead", delivery["state"])
-
-
     def test_bounded_session_resolves_role_and_revokes(self):
         rc, out, _ = self.run_cli(
             "arc", ["--json", "identity", "session", "issue", "copilot:junior-test", "copilot", "1"]
