@@ -105,6 +105,8 @@ def handler_for(token: str, session_file: Path, executor=observe, jobs=None):
                 return self.reply(200, {"schema": SCHEMA, "ok": True, **feed})
             if jobs is not None and self.path == "/v1/jobs":
                 return self.reply(200, {"schema": SCHEMA, "ok": True, "jobs": jobs.recent()})
+            if jobs is not None and self.path == "/v1/jobs/health":
+                return self.reply(200, {"schema": SCHEMA, "ok": True, "health": jobs.health()})
             if jobs is not None and self.path.startswith("/v1/jobs/"):
                 try:
                     job = jobs.get(self.path.removeprefix("/v1/jobs/"))

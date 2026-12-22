@@ -63,10 +63,20 @@ class ObservationJobs:
                         (SELECT max(seq)-512 FROM event_feed);
                 END;
             """)
+            # Keep the queue schema forward-compatible with installations created by
+            # earlier ARC revisions. These fields make failures inspectable without
+            # ever persisting command output, credentials, or request bodies.
+            columns = {row[1] for row in db.execute("PRAGMA table_info(jobs)")}
+            if "last_error" not in columns:
+                db.execute("ALTER TABLE jobs ADD COLUMN last_error TEXT")
+            if "attempts" not in columns:
+                db.execute("ALTER TABLE jobs ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0")
             db.execute("INSERT OR IGNORE INTO feed_identity VALUES (1, ?)", (str(uuid.uuid4()),))
             # A previous process may have executed the request before it stopped.
             # Never silently replay work after a restart.
-            db.execute("UPDATE jobs SET state='interrupted', updated=? WHERE state IN ('queued','running')", (time.time(),))
+            db.execute("UPDATE jobs SET state='interrupted', updated=?, last_error=? "
+                       "WHERE state IN ('queued','running')",
+                       (time.time(), "Interrupted during gateway restart"))
 
     def connect(self):
         return sqlite3.connect(self.path, timeout=5)
@@ -87,7 +97,8 @@ class ObservationJobs:
                 db.execute("DELETE FROM jobs WHERE updated < ? AND state NOT IN ('queued','running')", (now - 86400,))
                 if db.execute("SELECT count(*) FROM jobs").fetchone()[0] >= 256:
                     raise ValueError("job retention limit reached")
-                db.execute("INSERT INTO jobs VALUES (?, ?, 'queued', ?, ?, NULL)", (ident, capability, now, now))
+                db.execute("INSERT INTO jobs(id, capability, state, created, updated, result) "
+                           "VALUES (?, ?, 'queued', ?, ?, NULL)", (ident, capability, now, now))
         self.start_worker()
         return self.get(ident)
 
@@ -118,25 +129,53 @@ class ObservationJobs:
                 if len(payload) > 128 * 1024:
                     raise ValueError("result too large")
                 state = "succeeded"
-            except Exception:
-                payload, state = None, "failed"
+            except Exception as error:
+                # Preserve only a stable exception class. This gives the supervisor
+                # something actionable while preventing paths, credentials, or model
+                # output from entering the durable queue.
+                payload, state = json.dumps({
+                    "schema": "arc.result/v1", "ok": False,
+                    "request_id": ident, "command_id": capability,
+                    "error": type(error).__name__,
+                }, ensure_ascii=True), "failed"
             with self.lock, self.connect() as db:
-                db.execute("UPDATE jobs SET state=?, updated=?, result=? WHERE id=?", (state, time.time(), payload, ident))
+                db.execute("UPDATE jobs SET state=?, updated=?, result=?, attempts=attempts+1, last_error=? WHERE id=?",
+                           (state, time.time(), payload,
+                            None if state == "succeeded" else json.loads(payload).get("error"), ident))
 
     def get(self, ident: str) -> dict:
         ident = str(uuid.UUID(ident))
         with self.connect() as db:
-            row = db.execute("SELECT id, capability, state, created, updated, result FROM jobs WHERE id=?", (ident,)).fetchone()
+            row = db.execute("SELECT id, capability, state, created, updated, result, attempts, last_error "
+                             "FROM jobs WHERE id=?", (ident,)).fetchone()
         if not row:
             raise KeyError(ident)
         return dict(id=row[0], capability=row[1], state=row[2], created=row[3], updated=row[4],
-                    result=json.loads(row[5]) if row[5] else None)
+                    result=json.loads(row[5]) if row[5] else None, attempts=row[6], last_error=row[7])
 
     def recent(self) -> list[dict]:
         # Return metadata only; full observation results require the individual job ID.
         with self.connect() as db:
-            rows = db.execute("SELECT id, capability, state, created, updated FROM jobs ORDER BY updated DESC LIMIT 50").fetchall()
-        return [dict(id=row[0], capability=row[1], state=row[2], created=row[3], updated=row[4]) for row in rows]
+            rows = db.execute("SELECT id, capability, state, created, updated, attempts, last_error "
+                              "FROM jobs ORDER BY updated DESC LIMIT 50").fetchall()
+        return [dict(id=row[0], capability=row[1], state=row[2], created=row[3], updated=row[4],
+                     attempts=row[5], last_error=row[6]) for row in rows]
+
+    def health(self) -> dict:
+        """Return bounded supervisor telemetry for the persistent worker."""
+        with self.lock, self.connect() as db:
+            counts = {row[0]: row[1] for row in db.execute(
+                "SELECT state, count(*) FROM jobs GROUP BY state").fetchall()}
+            latest = db.execute("SELECT updated FROM jobs ORDER BY updated DESC LIMIT 1").fetchone()
+        worker = self.worker
+        return {
+            "worker_alive": bool(worker and worker.is_alive()),
+            "closing": self.closing.is_set(),
+            "counts": counts,
+            "queue_depth": counts.get("queued", 0),
+            "running": counts.get("running", 0),
+            "last_job_update": latest[0] if latest else None,
+        }
 
     def events(self, after: int) -> dict:
         if type(after) is not int or not 0 <= after <= 2**63 - 1:

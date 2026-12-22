@@ -77,6 +77,9 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(self.request(method="POST")[0], 405)
         self.assertEqual(self.calls, [])
 
+    def test_jobs_health_requires_enabled_queue(self):
+        self.assertEqual(self.request(path="/v1/jobs/health")[0], 404)
+
 
 class EventFeedGatewayTests(unittest.TestCase):
     def setUp(self):
@@ -115,3 +118,43 @@ class EventFeedGatewayTests(unittest.TestCase):
     def test_event_feed_rejects_invalid_path(self):
         for path in ("/v1/events/-1", "/v1/events/nope", "/v1/events/123456789012345678901"):
             self.assertEqual(self.request(path)[0], 400)
+
+
+class ObservationJobsTests(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        from netrunner_gateway.jobs import ObservationJobs
+        self.temp = tempfile.TemporaryDirectory()
+        self.directory = Path(self.temp.name) / "jobs"
+        self.session = Path(self.temp.name) / "session"
+        self.session.write_text("private")
+        self.session.chmod(0o600)
+        self.calls = []
+        def execute(capability, _session):
+            request_id = self.calls[-1] if self.calls else ""
+            return {"schema": "arc.result/v1", "ok": True,
+                    "command_id": capability, "request_id": request_id}
+        self.jobs = ObservationJobs(self.directory, execute, self.session)
+        self.addCleanup(self.jobs.close)
+        self.addCleanup(self.temp.cleanup)
+
+    def test_health_reports_worker_and_queue(self):
+        health = self.jobs.health()
+        self.assertFalse(health["worker_alive"])
+        self.assertEqual(0, health["queue_depth"])
+
+    def test_receipt_without_request_id_fails_with_safe_reason(self):
+        import uuid
+        self.jobs.executor = lambda capability, session: {
+            "schema": "arc.result/v1", "ok": True,
+            "command_id": capability}
+        ident = str(uuid.uuid4())
+        self.jobs.submit("system.status", ident)
+        import time
+        deadline = time.time() + 2
+        while time.time() < deadline and self.jobs.get(ident)["state"] in {"queued", "running"}:
+            time.sleep(0.01)
+        job = self.jobs.get(ident)
+        self.assertEqual("failed", job["state"])
+        self.assertEqual("ValueError", job["last_error"])
+        self.assertEqual("ValueError", job["result"]["error"])

@@ -71,7 +71,7 @@ class ObservationJobTests(unittest.TestCase):
     def test_restart_marks_orphaned_job_interrupted(self):
         ident = str(uuid.uuid4())
         with self.jobs.connect() as db:
-            db.execute("INSERT INTO jobs VALUES (?, ?, 'running', ?, ?, NULL)",
+            db.execute("INSERT INTO jobs(id, capability, state, created, updated, result) VALUES (?, ?, 'running', ?, ?, NULL)",
                        (ident, "system.status", time.time(), time.time()))
         self.jobs.close()
         self.jobs = ObservationJobs(self.directory, self.executor, Path("unused"))
@@ -118,7 +118,8 @@ class ObservationJobTests(unittest.TestCase):
         ident = str(uuid.uuid4())
         self.jobs.submit("system.status", ident)
         result = self.wait_for(ident, "failed")
-        self.assertIsNone(result["result"])
+        self.assertEqual("ValueError", result["result"]["error"])
+        self.assertEqual("ValueError", result["last_error"])
 
 
 if __name__ == "__main__":
