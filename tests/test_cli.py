@@ -217,6 +217,40 @@ class CliTests(unittest.TestCase):
             self.assertEqual(1, status["job_counts"]["queued"])
             self.assertEqual(job["id"], status["jobs"][0]["id"])
 
+    def test_factory_reconcile_requeues_unstarted_stale_work(self):
+        with patch.dict(os.environ, {"ARC_CLI_STATE": self.temp.name + "/factory.sqlite3"}):
+            store = StateStore()
+            self.addCleanup(store.close)
+            store.register_agent("agent:test", "worker", ["observe"], {"max_jobs": 1})
+            job = store.create_job("system.status", "human:q", {}, "live status", "none")
+            store.assign_job(job["id"], "agent:test")
+            with store.db:
+                store.db.execute("UPDATE factory_agents SET last_heartbeat_at=?, updated_at=? WHERE id=?",
+                                 ("2000-01-01T00:00:00+00:00", "2000-01-01T00:00:00+00:00", "agent:test"))
+                store.db.execute("UPDATE factory_jobs SET updated_at=? WHERE id=?",
+                                 ("2000-01-01T00:00:00+00:00", job["id"]))
+            result = store.reconcile_factory("human:q", stale_after_seconds=60)
+            self.assertEqual(["agent:test"], result["drained_agents"])
+            self.assertEqual([job["id"]], result["requeued_jobs"])
+            self.assertEqual("queued", store.job(job["id"])["state"])
+
+    def test_factory_reconcile_does_not_replay_stale_running_work(self):
+        with patch.dict(os.environ, {"ARC_CLI_STATE": self.temp.name + "/factory.sqlite3"}):
+            store = StateStore()
+            self.addCleanup(store.close)
+            store.register_agent("agent:test", "worker", ["observe"], {"max_jobs": 1})
+            job = store.create_job("system.status", "human:q", {}, "live status", "none")
+            store.assign_job(job["id"], "agent:test")
+            store.transition_job(job["id"], {"assigned"}, "running", "agent:test")
+            with store.db:
+                store.db.execute("UPDATE factory_agents SET last_heartbeat_at=? WHERE id=?",
+                                 ("2000-01-01T00:00:00+00:00", "agent:test"))
+                store.db.execute("UPDATE factory_jobs SET updated_at=? WHERE id=?",
+                                 ("2000-01-01T00:00:00+00:00", job["id"]))
+            result = store.reconcile_factory("human:q", stale_after_seconds=60)
+            self.assertEqual([job["id"]], result["interrupted_jobs"])
+            self.assertEqual("interrupted", store.job(job["id"])["state"])
+
 
     def test_bounded_session_resolves_role_and_revokes(self):
         rc, out, _ = self.run_cli(

@@ -666,3 +666,13 @@ def reconcile_ledger(store: Any, actor: dict[str, Any], args: list[str]) -> dict
     if not 5 <= minutes <= 24*60: raise ValueError("stale threshold must be between 5 and 1440 minutes")
     rows=store.reconcile_stalled_requests(actor["id"],minutes)
     return contract({"reconciled":rows,"count":len(rows),"state":"interrupted","rule":"Interrupted requests remain auditable and are never treated as completed."},[trust("arc-cli-ledger")])
+
+
+def reconcile_factory(store: Any, actor: dict[str, Any], args: list[str]) -> dict[str, Any]:
+    minutes = int(args[0]) if args else 5
+    if not 1 <= minutes <= 1440:
+        raise ValueError("stale threshold must be between 1 and 1440 minutes")
+    result = store.reconcile_factory(actor["id"], minutes * 60)
+    return contract({"reconciled": result,
+                     "rule": "never replay running work; only jobs that never started return to queue"},
+                    [trust("arc-cli-ledger")])

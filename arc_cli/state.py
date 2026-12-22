@@ -350,6 +350,65 @@ class StateStore:
                 "stale_agents": sum(item["stale"] for item in agents),
                 "stale_jobs": sum(item["stale"] for item in jobs),
                 "stale_after_seconds": stale_after_seconds}
+
+    def reconcile_factory(self, actor: str, stale_after_seconds: int = 300) -> dict[str, Any]:
+        """Repair stranded work without replaying an active execution."""
+        if type(stale_after_seconds) is not int or not 1 <= stale_after_seconds <= 86400:
+            raise ValueError("stale_after_seconds must be between 1 and 86400")
+        cutoff = dt.datetime.now(dt.timezone.utc) - dt.timedelta(seconds=stale_after_seconds)
+        now = _now()
+        drained: list[str] = []
+        requeued: list[str] = []
+        interrupted: list[str] = []
+        with self.db:
+            stale_agents = []
+            for row in self.db.execute(
+                    "SELECT id, last_heartbeat_at FROM factory_agents WHERE state='active'").fetchall():
+                heartbeat = row[1]
+                try:
+                    stale = not heartbeat or dt.datetime.fromisoformat(heartbeat) < cutoff
+                except ValueError:
+                    stale = True
+                if stale:
+                    stale_agents.append(row[0])
+                    self.db.execute(
+                        "UPDATE factory_agents SET state='draining', current_task=?, updated_at=? WHERE id=?",
+                        ("stale heartbeat; supervisor recovery required", now, row[0]))
+                    drained.append(row[0])
+                    self.event("factory.agent.drained", {
+                        "agent_id": row[0], "actor": actor, "reason": "stale-heartbeat"})
+
+            if stale_agents:
+                placeholders = ",".join("?" for _ in stale_agents)
+                rows = self.db.execute(
+                    f"SELECT id, assigned_to, state, updated_at FROM factory_jobs "
+                    f"WHERE assigned_to IN ({placeholders}) AND state IN "
+                    "('assigned','running','claimed','verifying')", stale_agents).fetchall()
+            else:
+                rows = []
+            for row in rows:
+                try:
+                    stale_job = dt.datetime.fromisoformat(row[3]) < cutoff
+                except ValueError:
+                    stale_job = True
+                if not stale_job:
+                    continue
+                if row[2] == "assigned":
+                    self.db.execute(
+                        "UPDATE factory_jobs SET assigned_to=NULL, state='queued', updated_at=? WHERE id=?",
+                        (now, row[0]))
+                    requeued.append(row[0])
+                    event_kind, reason = "factory.job.requeued", "assigned agent heartbeat expired before start"
+                else:
+                    self.db.execute(
+                        "UPDATE factory_jobs SET assigned_to=NULL, state='interrupted', updated_at=? WHERE id=?",
+                        (now, row[0]))
+                    interrupted.append(row[0])
+                    event_kind, reason = "factory.job.interrupted", "active job heartbeat expired; replay prohibited"
+                self.event(event_kind, {"job_id": row[0], "actor": actor, "reason": reason})
+        return {"drained_agents": drained, "requeued_jobs": requeued,
+                "interrupted_jobs": interrupted, "actor": actor,
+                "stale_after_seconds": stale_after_seconds}
     def heartbeat_agent(self, agent_id: str, task: str="") -> dict[str, Any]:
         with self.db: changed=self.db.execute("UPDATE factory_agents SET state='active',current_task=?,last_heartbeat_at=?,updated_at=? WHERE id=?",(task or None,_now(),_now(),agent_id)).rowcount
         if not changed: raise ValueError("unknown agent")
