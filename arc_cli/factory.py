@@ -136,11 +136,16 @@ def overview(store: Any) -> dict[str, Any]:
     failed = [row for row in requests if row.get("state") in {"failed", "unauthorized"}][:10]
     sources = [trust("arc-seat", state=seats["state"]), trust("docker-service-ls", state=docker["state"]),
                trust("arc-cli-ledger"), aws_source]
+    factory = store.factory_status() if store else {"agents": [], "jobs": [], "job_counts": {},
+                                                       "stale_agents": 0, "stale_jobs": 0,
+                                                       "stale_after_seconds": 300}
     return contract({"seats": seats, "work": {"active": active[:20], "recent_failed": failed,
                      "request_count": len(requests)}, "approvals": {"pending": approvals, "count": len(approvals)},
                      "delivery": {"services": docker}, "aws": aws.get("summary") if aws else None,
+                     "factory": factory,
                      "alerts": (["AWS topology snapshot is unavailable or stale"] if aws_source["state"] != "cached" else []) +
-                               (["one or more Docker services are under-replicated"] if docker.get("unhealthy") else [])}, sources)
+                               (["one or more Docker services are under-replicated"] if docker.get("unhealthy") else []) +
+                               (["one or more Factory agents or jobs are stale"] if factory["stale_agents"] or factory["stale_jobs"] else [])}, sources)
 
 
 def _request_events(store: Any, query: str, limit: int) -> list[dict[str, Any]]:

@@ -204,6 +204,19 @@ class CliTests(unittest.TestCase):
         self.assertEqual(0, rc)
         self.assertEqual("dry-run", json.loads(out)["state"])
 
+    def test_factory_status_surfaces_stale_agent_and_job(self):
+        with patch.dict(os.environ, {"ARC_CLI_STATE": self.temp.name + "/factory.sqlite3"}):
+            store = StateStore()
+            self.addCleanup(store.close)
+            store.register_agent("agent:test", "worker", ["observe"], {"max_jobs": 1, "max_minutes": 60})
+            status = store.factory_status(stale_after_seconds=300)
+            self.assertEqual(1, len(status["agents"]))
+            self.assertTrue(status["agents"][0]["stale"])
+            job = store.create_job("system.status", "human:q", {}, "live status", "none")
+            status = store.factory_status()
+            self.assertEqual(1, status["job_counts"]["queued"])
+            self.assertEqual(job["id"], status["jobs"][0]["id"])
+
     def test_bounded_session_resolves_role_and_revokes(self):
         rc, out, _ = self.run_cli(
             "arc", ["--json", "identity", "session", "issue", "copilot:junior-test", "copilot", "1"]

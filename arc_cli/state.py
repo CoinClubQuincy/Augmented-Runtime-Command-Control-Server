@@ -310,6 +310,46 @@ class StateStore:
         if not row:return None
         value=dict(row); value["capabilities"]=json.loads(value.pop("capabilities_json")); value["budget"]=json.loads(value.pop("budget_json")); return value
     def agents(self) -> list[dict[str, Any]]: return [self.agent(r[0]) for r in self.db.execute("SELECT id FROM factory_agents ORDER BY updated_at DESC").fetchall()]
+    def factory_status(self, stale_after_seconds: int = 300) -> dict[str, Any]:
+        """Return the supervisor's bounded, read-only view of agent/job liveness.
+
+        An active label without a recent heartbeat is not treated as healthy.  The
+        caller gets an explicit ``stale`` flag while the underlying agent state is
+        left untouched for auditability and later reconciliation.
+        """
+        if type(stale_after_seconds) is not int or not 1 <= stale_after_seconds <= 86400:
+            raise ValueError("stale_after_seconds must be between 1 and 86400")
+        now = dt.datetime.now(dt.timezone.utc)
+        agents = []
+        for item in self.agents():
+            heartbeat = item.get("last_heartbeat_at")
+            age = None
+            if heartbeat:
+                try:
+                    age = max(0, (now - dt.datetime.fromisoformat(heartbeat)).total_seconds())
+                except ValueError:
+                    age = None
+            item = {**item, "heartbeat_age_seconds": age,
+                    "stale": item.get("state") == "active" and (age is None or age > stale_after_seconds)}
+            agents.append(item)
+        rows = self.db.execute(
+            "SELECT id, command_id, state, requested_by, assigned_to, created_at, updated_at "
+            "FROM factory_jobs ORDER BY updated_at DESC LIMIT 100").fetchall()
+        jobs = [dict(row) for row in rows]
+        for item in jobs:
+            try:
+                age = max(0, (now - dt.datetime.fromisoformat(item["updated_at"])).total_seconds())
+            except ValueError:
+                age = None
+            item["age_seconds"] = age
+            item["stale"] = item["state"] in {"assigned", "running", "claimed", "verifying"} and (age is None or age > stale_after_seconds)
+        counts = {}
+        for item in jobs:
+            counts[item["state"]] = counts.get(item["state"], 0) + 1
+        return {"agents": agents, "jobs": jobs, "job_counts": counts,
+                "stale_agents": sum(item["stale"] for item in agents),
+                "stale_jobs": sum(item["stale"] for item in jobs),
+                "stale_after_seconds": stale_after_seconds}
     def heartbeat_agent(self, agent_id: str, task: str="") -> dict[str, Any]:
         with self.db: changed=self.db.execute("UPDATE factory_agents SET state='active',current_task=?,last_heartbeat_at=?,updated_at=? WHERE id=?",(task or None,_now(),_now(),agent_id)).rowcount
         if not changed: raise ValueError("unknown agent")
