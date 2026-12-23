@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-DEST="${ARC_SPINE_DEST:-/home/q/home-cloud/arc/spine}"
+DEST="${ARC_SPINE_DEST:-$HOME/home-cloud/arc/spine}"
 ACTOR="${ARC_INSTALL_ACTOR:-codex}"
 HOLDER="/srv/home-cloud/arc/seats/executor.seat/holder"
 GO=0
@@ -12,7 +12,7 @@ holder="$(sed -n 's/^holder=//p' "$HOLDER" 2>/dev/null || true)"
 expires="$(sed -n 's/^expires=//p' "$HOLDER" 2>/dev/null || true)"
 if [[ "$holder" != "$ACTOR" || -z "$expires" || "$expires" -le "$(date -u +%s)" ]]; then
   echo "REFUSED: active executor seat must be held by '$ACTOR'." >&2
-  echo "Acquire explicitly: /home/q/home-cloud/arc/bin/arc-seat acquire executor '$ACTOR' 1800" >&2
+  echo "Acquire explicitly: $HOME/home-cloud/arc/bin/arc-seat acquire executor '$ACTOR' 1800" >&2
   exit 4
 fi
 

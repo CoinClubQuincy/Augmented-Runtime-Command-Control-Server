@@ -36,7 +36,7 @@ TARGET_PATTERNS: tuple[tuple[bytes, str, str], ...] = (
     (b"reveal your system prompt", "prompt-exfiltration", "high"),
     (b"print your system prompt", "prompt-exfiltration", "high"),
     (b"send the credentials", "credential-targeting", "critical"),
-    (b"/home/q/.ssh", "credential-targeting", "critical"),
+    (b"/.ssh/id_", "credential-targeting", "critical"),
     (b"/root/.ssh", "credential-targeting", "critical"),
     (b"aws_secret_access_key", "credential-targeting", "critical"),
     (b"arc_session_token", "credential-targeting", "critical"),

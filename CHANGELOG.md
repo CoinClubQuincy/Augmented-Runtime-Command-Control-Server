@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 2026-12-06: security hardening. Library signing key fails closed (`LibrarySigningKeyError`) instead of falling back to a path-derived key; host account, home paths and server name removed from code, units and docs; host-specific audit and passover documents removed; systemd units become templates rendered by `scripts/render-systemd-units.py`; repository secret gate `tools/secret_scan.py` in CI; workflow actions pinned to SHAs without persisted credentials; `.gitignore` covers key and credential files. Removing a file does not remove it from history: see SECURITY.md.
 - 2026-12-06: relicensed from Apache-2.0 to CPAL-1.0 with Exhibit B attribution required in Larger Works (LICENSE, NOTICE, `pyproject.toml`, `arc_cli/attribution.py`); the desktop preview shows the attribution from launch. Commit 8c4713a and earlier remain Apache-2.0.
 - 2026-12-06: licensed under Apache-2.0 (LICENSE, NOTICE, `pyproject.toml` license field); licensing docs updated.
 - 2026-12-06: `feat/netrunner-foundation` (read-only NetRunner gateway, durable observation jobs, routing policy, 28 tests) and the portfolio work below merged into `main`. Full suite: 102 tests passing on the merged tree; CI now runs on `main`.

@@ -64,7 +64,7 @@ def main() -> int:
         completed.append(data)
         if data.get("state") == "idle" or data.get("claimed") is False:
             break
-    smith_path = os.environ.get("ARC_INTEGRITY", "/home/q/home-cloud/arc/bin/arc-integrity")
+    smith_path = os.environ.get("ARC_INTEGRITY", os.path.expanduser("~/home-cloud/arc/bin/arc-integrity"))
     smith = subprocess.run([smith_path, "scan"], text=True, capture_output=True)
     if smith.returncode:
         sys.stderr.write(smith.stderr or smith.stdout)

@@ -560,7 +560,7 @@ The documentation generator maintains the consolidated context and capability in
 | Understand evidence collection | [Data plane](docs/FACTORY-DATA-PLANE.md), [evaluation](docs/LLM-EVALUATION.md) |
 | Explore knowledge and acquisition | [Library](docs/LIBRARY-OF-ALEXANDRIA.md) |
 | Review security | [Security](SECURITY.md), [security scan catalog](docs/SECURITY-SCAN-CATALOG.md) |
-| Read historical engineering records | [System audit](docs/SYSTEM-AUDIT.md), [reconciliation](docs/RECONCILIATION.md), [pilot passover](docs/PILOT-PASSOVER.md) |
+| Read historical engineering records | [Reconciliation](docs/RECONCILIATION.md), [server coverage](docs/SERVER-COVERAGE.md) |
 | Connect the NetRunner mobile client | [NetRunner overview](docs/NETRUNNER.md), [gateway](docs/NETRUNNER-GATEWAY.md), [Stella integration](docs/NETRUNNER-STELLA.md) |
 | Review unresolved capabilities | [Roadmap](docs/portfolio/ROADMAP.md) |
 | Verify presentation claims | [Verification](docs/portfolio/VERIFICATION.md) |

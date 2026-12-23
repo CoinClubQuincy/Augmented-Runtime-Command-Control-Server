@@ -13,3 +13,24 @@ __pycache__/
 *.token
 /arc-demo/
 .venv/
+
+# Secrets never enter the repository; ARC keeps them in its key service.
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.mobileprovision
+*.kdbx
+*.tfvars
+id_rsa*
+id_ecdsa*
+id_ed25519*
+credentials
+credentials.json
+.netrc
+.npmrc
+.pypirc

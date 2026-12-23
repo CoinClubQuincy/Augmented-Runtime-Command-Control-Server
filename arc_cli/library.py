@@ -120,6 +120,15 @@ class IdempotencyConflict(RuntimeError):
     pass
 
 
+class LibrarySigningKeyError(RuntimeError):
+    """The library cannot sign without its protected trust anchor.
+
+    A missing or unreadable key is an integrity failure, never an invitation to
+    manufacture a deterministic substitute. A path-derived fallback would make
+    signatures forgeable by anyone who knows the path.
+    """
+
+
 class LibraryStore:
     def __init__(self, path: str | None = None):
         configured = path or os.environ.get("ARC_LIBRARY_STATE")
@@ -246,16 +255,25 @@ class LibraryStore:
         if supplied:
             return supplied.encode()
         path = self.path.with_suffix(".signing-key")
-        try:
-            if path.exists():
+        if path.exists():
+            try:
                 return path.read_bytes()
+            except OSError as exc:
+                raise LibrarySigningKeyError(
+                    f"Library signing key is unreadable: {path}; "
+                    "refusing unsigned or fallback-signed writes"
+                ) from exc
+        try:
             key = secrets.token_bytes(32)
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
             with os.fdopen(fd, "wb") as handle:
                 handle.write(key)
             return key
-        except OSError:
-            return hashlib.sha256(str(self.path).encode()).digest()
+        except OSError as exc:
+            raise LibrarySigningKeyError(
+                f"Library signing key cannot be created: {path}; "
+                "refusing unsigned or fallback-signed writes"
+            ) from exc
 
     @property
     def revision(self) -> int:

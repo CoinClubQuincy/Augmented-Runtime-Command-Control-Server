@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from arc_cli.library import (
     IdempotencyConflict,
+    LibrarySigningKeyError,
     LibraryStore,
     MutationContext,
     RevisionConflict,
@@ -576,6 +577,53 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual({"artifact", "metadata_only"}, modes)
         nvd = next(row for row in manager.sources()["sources"] if row["id"] == "SRC-nvd-modified")
         self.assertEqual(50_000_000, nvd["payload"]["max_feed_bytes"])
+
+
+class SigningKeyFailClosedTests(unittest.TestCase):
+    """The Library must never sign with a predictable key when its own key is unavailable."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.path = Path(self.temp.name) / "library.sqlite3"
+        env = patch.dict(os.environ, {}, clear=False)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("ARC_LIBRARY_SIGNING_KEY", None)
+
+    def test_new_key_is_random_and_owner_only(self):
+        store = LibraryStore(str(self.path))
+        self.addCleanup(store.close)
+        key_path = self.path.with_suffix(".signing-key")
+        self.assertEqual(32, len(key_path.read_bytes()))
+        self.assertNotEqual(hashlib.sha256(str(self.path).encode()).digest(), key_path.read_bytes())
+        if os.name == "posix":
+            self.assertEqual(0, key_path.stat().st_mode & 0o077)
+
+    def test_unreadable_signing_key_refuses_instead_of_using_predictable_fallback(self):
+        LibraryStore(str(self.path)).close()
+        real_read = Path.read_bytes
+
+        def deny(path_self):
+            if path_self.suffix == ".signing-key":
+                raise PermissionError("denied")
+            return real_read(path_self)
+
+        with patch.object(Path, "read_bytes", deny):
+            with self.assertRaisesRegex(LibrarySigningKeyError, "refusing unsigned or fallback-signed writes"):
+                LibraryStore(str(self.path))
+
+    def test_uncreatable_signing_key_refuses(self):
+        real_open = os.open
+
+        def deny(path, *args, **kwargs):
+            if str(path).endswith(".signing-key"):
+                raise PermissionError("denied")
+            return real_open(path, *args, **kwargs)
+
+        with patch("arc_cli.library.os.open", deny):
+            with self.assertRaisesRegex(LibrarySigningKeyError, "refusing unsigned or fallback-signed writes"):
+                LibraryStore(str(self.path))
 
 
 if __name__ == "__main__":

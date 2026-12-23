@@ -10,7 +10,7 @@ authorize another actor before that actor installs into the canonical Arc tree. 
 authorized:
 
 ```bash
-/home/q/home-cloud/arc/bin/arc-seat acquire executor codex 1800
+~/home-cloud/arc/bin/arc-seat acquire executor codex 1800
 ARC_INSTALL_ACTOR=codex scripts/install-side-by-side.sh
 ```
 
@@ -25,7 +25,7 @@ ARC_INSTALL_ACTOR=codex scripts/install-side-by-side.sh --go
 /usr/local/bin/arc-spine surface audit
 ```
 
-This creates `/home/q/home-cloud/arc/spine` plus `arc-spine` and `jr-spine` entry points.
+This creates `~/home-cloud/arc/spine` plus `arc-spine` and `jr-spine` entry points.
 It does not alter `/usr/local/bin/jr` and does not create `/usr/local/bin/arc`.
 
 ## Gate 2: read parity
@@ -65,7 +65,7 @@ Removal is intentionally not automatic because it is destructive and requires Co
 
 After parity, create `/usr/local/bin/arc` pointing to the spine. Preserve the legacy Junior
 script as `jr-legacy`, then place `jr` in front only after every documented legacy read alias
-passes. The spine continues to call `/home/q/home-cloud/llm/jr.sh` internally, preventing
+passes. The spine continues to call `~/home-cloud/llm/jr.sh` internally, preventing
 recursion.
 
 ## Gate 4: write migration
@@ -93,5 +93,5 @@ diagnosis. Never delete ledgers or approval state during rollback.
 Release the seat and leave a dated handoff when the transfer turn ends:
 
 ```bash
-/home/q/home-cloud/arc/bin/arc-seat release executor codex
+~/home-cloud/arc/bin/arc-seat release executor codex
 ```

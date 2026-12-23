@@ -3,7 +3,7 @@
 Generated from `arc_cli/registry.json`; do not edit manually. Registry classification is not independent runtime verification.
 
 Schema: `arc.registry/v3`
-Registry Git blob: `13a8a06770c46ff5ad0edda393b33901d000ce40`
+Registry Git blob: `c192b8283e6048295f16d379f9f904118621dbaa`
 
 Commands: **705** (50 experimental, 611 operational, 44 planned).
 
