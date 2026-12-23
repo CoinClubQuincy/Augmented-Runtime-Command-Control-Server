@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 2026-12-06: capability audit (`python -m arc_cli.capability_audit`, report in `docs/reference/CAPABILITY-AUDIT.md`, checked in CI) classifies all 705 registered commands by what the repository can show. Fixed `library relation add`, declared operational but unroutable (`relation.*` never reached the Library).
 - 2026-12-06: relicensed from Apache-2.0 to CPAL-1.0 with Exhibit B attribution required in Larger Works (LICENSE, NOTICE, `pyproject.toml`, `arc_cli/attribution.py`); the desktop preview shows the attribution from launch. Commit 8c4713a and earlier remain Apache-2.0.
 - 2026-12-06: licensed under Apache-2.0 (LICENSE, NOTICE, `pyproject.toml` license field); licensing docs updated.
 - 2026-12-06: `feat/netrunner-foundation` (read-only NetRunner gateway, durable observation jobs, routing policy, 28 tests) and the portfolio work below merged into `main`. Full suite: 102 tests passing on the merged tree; CI now runs on `main`.

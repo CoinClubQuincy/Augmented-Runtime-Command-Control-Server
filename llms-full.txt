@@ -940,6 +940,7 @@ The fixture gateway is a separate local-only evaluator, not a production gateway
 
 | Area | Current source or fixture evidence | Remaining gate |
 | --- | --- | --- |
+| Command spine | 705 registered commands (611 declared operational, 50 experimental, 44 planned). [Capability audit](../reference/CAPABILITY-AUDIT.md): 245 builtins with a handler, 4 repository executables, 93 standard-tool commands, and 269 declared-operational commands that run host-specific executables this repository does not contain; 14 command ids referenced by tests | Portable provider set or an explicit host profile for host-dependent commands; per-command receipts from a stated host before any command is called verified |
 | Persistent fixture objectives | SQLite graph, checkpoints, independent worker and client tests | Integrate with native Factory/Library/dispatcher, restart supervision and cross-model handoffs |
 | Seven demonstrations | Deterministic virtual records, separate postconditions | Actual registered providers, physical files, immutable tests, failure feedback and independent receipts |
 | Desktop | Tkinter reference client, native local launcher | Tauri shell, graph canvas, installers, UX accessibility, native credential vault, full OS tests |
